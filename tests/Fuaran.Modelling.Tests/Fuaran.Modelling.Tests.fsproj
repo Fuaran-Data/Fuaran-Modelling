@@ -18,6 +18,7 @@
     <Compile Include="AssentTests.fs" />
     <Compile Include="IndistinguishabilityTests.fs" />
     <Compile Include="SeriesUnitTests.fs" />
+    <Compile Include="CriteriaTests.fs" />
     <!-- The consensual axis needs only the manager tier, so the story follows its parts
          directly rather than waiting on the seam or the port. -->
     <Compile Include="AssentScenarioTests.fs" />

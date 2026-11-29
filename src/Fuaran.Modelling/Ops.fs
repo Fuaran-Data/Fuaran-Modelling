@@ -104,6 +104,22 @@ type AssentOp =
 /// nothing here spans siblings, which is the line that matters.
 type ReplayOp = { Receipt: ReplayReceipt }
 
+/// Register a criteria set against the exploration (D46): its pre-registration at run start,
+/// or a recorded change of rules mid-run.
+///
+/// It concerns the RUN rather than any branch, so it hangs off the cursor and claims no
+/// state's line, as a replay receipt does. That is also why the fold does not ask whether a
+/// scorecard's set was registered first: a path replay along one line does not carry the
+/// registration, and a fold that required it would refuse a line that was valid when it was
+/// written. The question is asked one layer out, in `Scoring.score`, against the whole record.
+type RegisterOp = { Registration: CriteriaRegistration }
+
+/// Record what a dialect read off one of a state's fits, and — where a registered set judged
+/// it — the scorecard (D46). Keyed by the fit's composite key, and on the state's own line.
+type ScoreOp =
+    { StateId: StateId
+      Record: OutputRecord }
+
 /// Table a branch proposal for review.
 type ProposeOp = { Proposal: BranchProposal }
 
@@ -126,6 +142,8 @@ type ExplorationOp =
     | Replay of ReplayOp
     | Propose of ProposeOp
     | Resolve of ResolveOp
+    | Register of RegisterOp
+    | Score of ScoreOp
 
 /// The op vocabulary as a flat enumeration — the axis a policy table, a coverage gate
 /// and an introspection surface all quantify over.
@@ -141,6 +159,8 @@ type OpKind =
     | ReplayKind
     | ProposeKind
     | ResolveKind
+    | RegisterKind
+    | ScoreKind
 
 // `Rejection` used to live here, beside the vocabulary whose refusals it enumerates. It
 // moved to `Types.fs` when a replay receipt began carrying one per branch that did not
@@ -163,7 +183,9 @@ module OpKind =
           AssentKind
           ReplayKind
           ProposeKind
-          ResolveKind ]
+          ResolveKind
+          RegisterKind
+          ScoreKind ]
 
     let encode (k: OpKind) : string =
         match k with
@@ -176,6 +198,8 @@ module OpKind =
         | DeclareKind -> "declare"
         | AssentKind -> "assent"
         | ReplayKind -> "replay"
+        | RegisterKind -> "register"
+        | ScoreKind -> "score"
         | ProposeKind -> "propose"
         | ResolveKind -> "resolve"
 
@@ -205,6 +229,8 @@ module Op =
         | Declare _ -> DeclareKind
         | Assent _ -> AssentKind
         | Replay _ -> ReplayKind
+        | Register _ -> RegisterKind
+        | Score _ -> ScoreKind
         | Propose _ -> ProposeKind
         | Resolve _ -> ResolveKind
 

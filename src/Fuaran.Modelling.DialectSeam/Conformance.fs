@@ -30,6 +30,8 @@ open Fuaran.Modelling
 //    packs       source + pack -> apply: applied bytes, or a typed refusal
 //    invariants  sibling states -> compare: the findings, pinned (OPTIONAL —
 //                a dialect declaring none passes visibly rather than silently)
+//    outputs     artifact -> snapshot: the canonical snapshot bytes, or a
+//                refusal (OPTIONAL, seam 1.2 — the same visible pass)
 //
 //  Every fixture pins an OBSERVED value rather than describing an intention.
 //  A corpus of intentions passes against an implementation that does something
@@ -87,6 +89,14 @@ module Codes =
     let invariantUndeclared = "DIALECT-INVARIANT-UNDECLARED"
     let invariantDrift = "DIALECT-INVARIANT-DRIFT"
     let invariantNondeterministic = "DIALECT-INVARIANT-NONDETERMINISTIC"
+
+    // ---- outputs family (optional obligation, seam 1.2, D46) ----
+    let outputDuplicate = "DIALECT-OUTPUT-DUPLICATE"
+    let outputUndescribed = "DIALECT-OUTPUT-UNDESCRIBED"
+    let outputShapes = "DIALECT-OUTPUT-SHAPES"
+    let outputUndeclared = "DIALECT-OUTPUT-UNDECLARED"
+    let outputDrift = "DIALECT-OUTPUT-DRIFT"
+    let outputNondeterministic = "DIALECT-OUTPUT-NONDETERMINISTIC"
 
 /// A projector fixture: an authoring document, and the exact bytes and hash the dialect
 /// must produce from it.
@@ -174,6 +184,18 @@ type InvariantCase =
       Siblings: InvariantSibling list
       Findings: InvariantExpectation list }
 
+/// What an output fixture's artifact must produce: the snapshot, as its canonical bytes, or a
+/// refusal. The refusal's text is not pinned — it is for a person, as a validator's message is.
+type OutputExpectation =
+    | SnapshotBytes of bytes: string
+    | ArtifactRefused
+
+/// An output fixture: an artifact document, and what reading it must produce.
+type OutputCase =
+    { Name: string
+      Artifact: string
+      Expect: OutputExpectation }
+
 /// One dialect's conformance corpus.
 type DialectCorpus =
     {
@@ -189,6 +211,9 @@ type DialectCorpus =
         /// 1.1, and absent in a corpus for a dialect that declares no invariants — both decode
         /// to the empty list and neither is a failure.
         Invariants: InvariantCase list
+        /// The optional output-projection obligation's fixtures (seam 1.2). Absent in a corpus
+        /// authored before it, and for a dialect that reads no outputs; both decode to empty.
+        Outputs: OutputCase list
     }
 
 /// One check: which family and fixture it ran under, which obligation it checked, and
@@ -412,6 +437,25 @@ module Conformance =
                   Findings = findings }
         }
 
+    let private decodeOutputCase (el: JVal) : Result<OutputCase, string> =
+        res {
+            let! name = Decode.strField "name" el
+            let! artifact = Decode.strField "artifact" el
+            let! expectEl = Decode.getProp "expect" el
+            let! tag = Decode.strField "$type" expectEl
+
+            let! expect =
+                match tag with
+                | "snapshot" -> Decode.strField "bytes" expectEl |> Result.map SnapshotBytes
+                | "refused" -> Ok ArtifactRefused
+                | other -> Error("unknown output expectation '" + other + "' (expected snapshot | refused)")
+
+            return
+                { Name = name
+                  Artifact = artifact
+                  Expect = expect }
+        }
+
     let decodeCorpus (el: JVal) : Result<DialectCorpus, string> =
         res {
             let! marker = Decode.strField "corpus" el
@@ -429,6 +473,7 @@ module Conformance =
                 let! gates = optListField "gates" decodeGateCase el
                 let! packs = optListField "packs" decodePackCase el
                 let! invariants = optListField "invariants" decodeInvariantCase el
+                let! outputs = optListField "outputs" decodeOutputCase el
 
                 return
                     { CorpusVersion = version
@@ -439,7 +484,8 @@ module Conformance =
                       Validator = validator
                       Gates = gates
                       Packs = packs
-                      Invariants = invariants }
+                      Invariants = invariants
+                      Outputs = outputs }
         }
 
     /// Parse a corpus document. The host reads the file; this library performs no IO, so
@@ -517,6 +563,15 @@ module Conformance =
                             "siblings", JArr(f.Siblings |> List.map JStr) ])
               ) ]
 
+    let private encodeOutputCase (c: OutputCase) : JVal =
+        JObj
+            [ "name", JStr c.Name
+              "artifact", JStr c.Artifact
+              "expect",
+              (match c.Expect with
+               | SnapshotBytes bytes -> Canonical.typed "snapshot" [ "bytes", JStr bytes ]
+               | ArtifactRefused -> Canonical.typed "refused" []) ]
+
     /// The `invariants` key is emitted only when the family is populated.
     ///
     /// That is what keeps an existing corpus byte-identical after this seam version: a dialect
@@ -536,6 +591,11 @@ module Conformance =
             @ (match c.Invariants with
                | [] -> []
                | xs -> [ "invariants", JArr(xs |> List.map encodeInvariantCase) ])
+            // The same construction for the output family (seam 1.2): a corpus with no output
+            // fixtures re-emits the document it had.
+            @ (match c.Outputs with
+               | [] -> []
+               | xs -> [ "outputs", JArr(xs |> List.map encodeOutputCase) ])
         )
 
     /// Render a corpus for storage: canonical key order (Ordinal, as everywhere else in
@@ -1305,6 +1365,119 @@ module Conformance =
 
                 [ drift; determinism ]
 
+    // ---- outputs (the optional eighth obligation, D46) ------------------------
+
+    /// The catalogue's own shape: names distinct, each described, and shape labels declared
+    /// exactly where `Shape` applies. A dialect declaring no quantities passes visibly.
+    let private outputShape (d: IDialect<'Spec>) : CheckResult list =
+        let family = "outputs"
+        let declared = Seam.quantities d
+
+        if List.isEmpty declared then
+            [ ok family "*" Codes.outputDuplicate "the dialect declares no output quantities (optional)" ]
+        else
+            let dupes =
+                declared
+                |> List.countBy (fun q -> q.Name)
+                |> List.filter (fun (_, n) -> n > 1)
+                |> List.map fst
+
+            let undescribed =
+                declared
+                |> List.filter (fun q -> q.Name.Trim() = "" || q.Description.Trim() = "")
+                |> List.map (fun q -> if q.Name.Trim() = "" then "<empty name>" else q.Name)
+
+            // A quantity a shape applies to with no labels can never pass a shape criterion,
+            // and labels on one it does not apply to are labels nothing can ask about.
+            let shapeless =
+                declared
+                |> List.filter (fun q -> List.contains ShapeKind q.Admits = List.isEmpty q.Shapes)
+                |> List.map (fun q -> q.Name)
+
+            let check' code okText failText xs =
+                if List.isEmpty xs then
+                    ok family "*" code okText
+                else
+                    fail family "*" code (failText + String.concat ", " xs)
+
+            [ check'
+                  Codes.outputDuplicate
+                  (sprintf "%d quantities, names distinct" (List.length declared))
+                  "duplicated quantity names: "
+                  dupes
+              check'
+                  Codes.outputUndescribed
+                  "every quantity carries a name and a description"
+                  "missing a name or a description: "
+                  undescribed
+              check'
+                  Codes.outputShapes
+                  "shape labels are declared exactly where a shape expectation applies"
+                  "shape labels and the shape expectation disagree for: "
+                  shapeless ]
+
+    /// Everything a snapshot reports that its catalogue does not declare as reported — the
+    /// name, the unit, and for a label, the label.
+    let private undeclaredIn (catalogue: QuantityDeclaration list) (s: OutputSnapshot) : string list =
+        s.Quantities
+        |> List.choose (fun q ->
+            match catalogue |> List.tryFind (fun c -> c.Name = q.Name) with
+            | None -> Some(q.Name + " (not in the catalogue)")
+            | Some c when c.Unit <> q.Unit -> Some(q.Name + " (in another unit than declared)")
+            | Some c ->
+                match q.Value with
+                | Categorical label when not (List.contains label c.Shapes) ->
+                    Some(q.Name + " (label '" + label + "' is not declared)")
+                | _ -> None)
+
+    let private runOutputCase (d: IDialect<'Spec>) (c: OutputCase) : CheckResult list =
+        let family = "outputs"
+        let catalogue = Seam.quantities d
+
+        if List.isEmpty catalogue then
+            // Fixtures for a dialect that declares no quantities test something it does not
+            // admit to having — the invariant family's undeclared failure, for outputs.
+            [ fail
+                  family
+                  c.Name
+                  Codes.outputUndeclared
+                  "the corpus carries output fixtures for a dialect that declares no output quantities" ]
+        else
+            let first = Seam.snapshot d c.Artifact
+
+            match c.Expect, first with
+            | ArtifactRefused, Error _ -> [ ok family c.Name Codes.outputDrift "the artifact is refused, as pinned" ]
+            | ArtifactRefused, Ok s ->
+                [ fail family c.Name Codes.outputDrift ("expected a refusal, got " + Wire.renderOutputSnapshot s) ]
+            | SnapshotBytes _, Error reason ->
+                [ fail family c.Name Codes.outputDrift ("expected a snapshot, the artifact was refused: " + reason) ]
+            | SnapshotBytes pinned, Ok s ->
+                let bytes = Wire.renderOutputSnapshot s
+
+                let drift =
+                    if bytes = pinned then
+                        ok family c.Name Codes.outputDrift "the snapshot bytes are the pinned bytes"
+                    else
+                        fail family c.Name Codes.outputDrift ("expected " + pinned + ", got " + bytes)
+
+                let undeclared =
+                    match undeclaredIn catalogue s with
+                    | [] -> ok family c.Name Codes.outputUndeclared "every quantity reported is declared, as declared"
+                    | xs ->
+                        fail
+                            family
+                            c.Name
+                            Codes.outputUndeclared
+                            ("reported beyond the catalogue: " + String.concat ", " xs)
+
+                let determinism =
+                    if [ 1..3 ] |> List.forall (fun _ -> Seam.snapshot d c.Artifact = first) then
+                        ok family c.Name Codes.outputNondeterministic "three readings agree"
+                    else
+                        fail family c.Name Codes.outputNondeterministic "repeated readings of one artifact differ"
+
+                [ drift; undeclared; determinism ]
+
     // ---- the run -------------------------------------------------------------
 
     /// Run a dialect against a corpus, as a host implementing `host` would.
@@ -1337,6 +1510,8 @@ module Conformance =
         @ (corpus.Packs |> List.collect (runPackCase d))
         @ invariantShape d
         @ (corpus.Invariants |> List.collect (runInvariantCase d))
+        @ outputShape d
+        @ (corpus.Outputs |> List.collect (runOutputCase d))
 
     /// Run against the seam version this build implements.
     let run (d: IDialect<'Spec>) (corpus: DialectCorpus) : CheckResult list = runWith SeamVersion.current d corpus

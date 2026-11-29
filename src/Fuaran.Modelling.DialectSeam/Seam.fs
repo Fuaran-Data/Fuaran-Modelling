@@ -14,7 +14,7 @@ open Fuaran.Modelling
 //  are legal, what the payload crossing the execution wire looks like — lives
 //  behind this seam, in a DIALECT.
 //
-//  A dialect supplies six things, and this file is the contract for all six:
+//  A dialect supplies six things, and this file is the contract for all of them:
 //
 //    1. spec-tree types      the closed vocabulary of its model class
 //    2. validators           the deterministic verify tier
@@ -22,6 +22,11 @@ open Fuaran.Modelling
 //    4. a parse-back importer with a RESIDUE report
 //    5. default gate vocabulary, on the generic (name, threshold, direction) triple
 //    6. a pack schema        priors / calibration / hierarchy bundles
+//
+//  and may supply two more, each optional and each its own interface:
+//
+//    7. invariant comparators  over sibling states                 (seam 1.1)
+//    8. output projection      a quantity catalogue and a snapshot (seam 1.2)
 //
 //  The seam is a PUBLIC extension point: dialects are written by people who did
 //  not write this library and cannot be asked to change it. So the contract is
@@ -54,13 +59,16 @@ module SeamVersion =
 
     /// The seam version this library implements.
     ///
+    /// 1.2 added the OPTIONAL output-projection obligation (`IOutputProjection`, D46), minor on
+    /// the same test and by the same construction as 1.1 before it.
+    ///
     /// 1.1 added the OPTIONAL cross-sibling invariant obligation (`IInvariantComparators`).
     /// Minor, on D14's only test — a dialect written against 1.0 declines to implement the new
     /// interface, keeps compiling, and keeps conforming, because the obligation is carried by a
     /// separate interface rather than by a member on `IDialect`. Adding a member there would
     /// have stopped every existing dialect compiling, which is a MAJOR change however small the
     /// member.
-    let current: SeamVersion = { Major = 1; Minor = 1 }
+    let current: SeamVersion = { Major = 1; Minor = 2 }
 
     let encode (v: SeamVersion) : string = string v.Major + "." + string v.Minor
 
@@ -366,6 +374,34 @@ type IInvariantComparators =
     /// means what it did — and a description a person choosing invariants reads.
     abstract Invariants: InvariantComparator list
 
+/// The OPTIONAL eighth obligation, added at seam 1.2: output projection (D46).
+///
+/// What a model SAYS is read off its fitted artifact by the dialect, because only the dialect
+/// knows what the artifact holds — the execution backend fits and knows nothing of the domain,
+/// and the manager never interprets a quantity. So the dialect declares a QUANTITY CATALOGUE
+/// (which quantities it reports, in which unit, and which expectation kinds apply to each) and
+/// computes the OUTPUT SNAPSHOT from an artifact. The manager then evaluates criteria against
+/// the snapshot itself, as a pure function; the dialect never sees a criterion.
+///
+/// Optional, and carried by a separate interface, on the pattern the seventh set (D28, D14's
+/// only test): a dialect written against 1.0 or 1.1 does not implement it, keeps compiling and
+/// keeps conforming. A host type-tests for it and gets an empty catalogue where it is absent,
+/// and a criteria set naming any quantity is then refused at registration rather than
+/// registered and left to read as a column of `Unevaluated`.
+///
+/// Like the seventh, it is not generic in `'Spec`: the snapshot is computed from the artifact,
+/// not from the spec tree, so a host can hold it without knowing which dialect it has.
+type IOutputProjection =
+
+    /// The quantities this dialect reports. Names distinct, each described, and a quantity
+    /// admitting `Shape` declares the shape labels it can report.
+    abstract Quantities: QuantityDeclaration list
+
+    /// Read a fitted artifact's output snapshot. Deterministic in the artifact's bytes; every
+    /// quantity it reports is in the catalogue, in the catalogue's unit. A refusal says why the
+    /// artifact could not be read.
+    abstract Snapshot: artifact: string -> Result<OutputSnapshot, string>
+
 /// Seam-level operations over any dialect.
 [<RequireQualifiedAccess>]
 module Seam =
@@ -444,3 +480,28 @@ module Seam =
         match check d with
         | Error skew -> Error skew
         | Ok() -> Ok(Forest.evaluate (invariants d) projected)
+
+    // ---- the optional output-projection obligation (D46) ---------------------
+
+    /// The quantity catalogue a dialect declares — empty when it declares none, and equally
+    /// empty when it does not implement the obligation at all, for the reason `invariants`
+    /// does not tell the two apart.
+    let quantities (d: IDialect<'Spec>) : QuantityDeclaration list =
+        match box d with
+        | :? IOutputProjection as p -> p.Quantities
+        | _ -> []
+
+    /// Read an artifact's output snapshot through the dialect, refusing first on seam skew and
+    /// then where the dialect does not project outputs at all.
+    let snapshot (d: IDialect<'Spec>) (artifact: string) : Result<OutputSnapshot, string> =
+        match check d with
+        | Error skew -> Error(SeamRefusal.describe skew)
+        | Ok() ->
+            match box d with
+            | :? IOutputProjection as p -> p.Snapshot artifact
+            | _ -> Error("dialect '" + d.Identity.Id + "' does not project outputs (seam 1.2, optional)")
+
+    /// What the dialect's catalogue says is wrong with a criteria set — the check a host runs
+    /// before registering the set against a run that uses this dialect.
+    let checkCriteria (d: IDialect<'Spec>) (criteria: Criterion list) : CriterionRefusal list =
+        Criteria.checkAgainst (quantities d) criteria

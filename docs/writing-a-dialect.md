@@ -290,6 +290,69 @@ comparator that never fires satisfies every fixture expecting no finding, so a f
 cases certifies silence — and silence is indistinguishable from a coherent forest, which is the
 defect the ninth mutant (`SilentComparator`) exists to let you watch your harness catch.
 
+## Optional obligation — output projection (seam 1.2)
+
+What a model *says* is read off its fitted artifact, and only the dialect knows what the artifact
+holds. The execution backend fits and knows nothing of the domain; the manager never interprets a
+quantity. So a dialect that wants its models judged by their outputs implements a second optional
+interface, `IOutputProjection`, on the same pattern as the invariant obligation:
+
+```fsharp
+type IOutputProjection =
+    abstract Quantities: QuantityDeclaration list
+    abstract Snapshot: artifact: string -> Result<OutputSnapshot, string>
+```
+
+**The quantity catalogue** says which quantities the dialect reports, in which unit, and which
+expectation kinds apply to each (`sign`, `band`, `ordering`, `shape`, `stability`, `concordance`), with
+the shape labels it can report where a shape applies. A criteria set is checked against it before a run
+(`Seam.checkCriteria`), so a criterion about a quantity nobody reports, an expectation that does not
+apply to it, a unit it is not reported in or a label it cannot report is refused at registration rather
+than registered and read later as a column of `Unevaluated`.
+
+**The snapshot** is computed from the artifact: deterministic in its bytes, every quantity in the
+catalogue in the catalogue's unit, each a scalar, an interval, named buckets or a label, scoped by
+whatever part of the model it is about (the empty scope is the whole model). The dialect never sees a
+criterion: the manager evaluates the registered set against the snapshot itself, as a pure function,
+and records the snapshot and its scorecard beside the fit's outcome under the outcome's own composite
+key (D46).
+
+The reference dialect binds it trivially, over an artifact document carrying a number, a two-number
+interval or a shape label per term:
+
+| Quantity | Scope | Admits | Shapes |
+|---|---|---|---|
+| `estimate` | the term's name | sign, band, ordering, stability, concordance | — |
+| `estimate-interval` | the term's name | sign, band | — |
+| `shape` | the term's name | shape | `decreasing`, `flat`, `increasing` |
+
+Keep the names neutral. They are your dialect's public vocabulary, read by everyone who writes a
+criterion against it; a domain's own vocabulary belongs in a domain's own dialect, not in a shared one.
+
+**If your dialect predates seam 1.2**, nothing changes for it: it keeps compiling, keeps conforming,
+and a host sees an empty catalogue, against which any criteria set is refused. To let its models be
+judged by their outputs, add the interface — a catalogue, and a snapshot function over the artifact
+documents your execution backend produces — then an `outputs` family in your corpus, and raise
+`TargetsSeam` to 1.2.
+
+### The corpus family
+
+```json
+"outputs": [
+  { "name": "reads-an-artifact",
+    "artifact": "<an artifact document>",
+    "expect": { "$type": "snapshot", "bytes": "<the snapshot's canonical bytes>" } },
+  { "name": "refuses-an-unreadable-artifact",
+    "artifact": "<another>",
+    "expect": { "$type": "refused" } }
+]
+```
+
+The harness pins the snapshot's canonical bytes, checks every quantity reported is declared as
+declared, and reads each artifact three times. Omit the family if you declare no quantities; a corpus
+that carries one for a dialect that declares none fails `DIALECT-OUTPUT-UNDECLARED`, as does the
+`StrayQuantity` mutant, whose snapshot reports a quantity its catalogue does not.
+
 ## Seam versioning
 
 ```fsharp
@@ -335,6 +398,7 @@ every refusal; the dialect restates none of them. Each obligation, read against 
 | Gates | the fit's failure modes on the generic triple: `rankDeficient` and `notConverged`, observed from what Compute answered (`ComputeDialect.Observe`). |
 | Packs | `control` and `ridge`: an iteration budget or a penalty chosen elsewhere, folded in as literals. A ridge penalty for a family that takes none is a conflict. |
 | Invariants | declined. A dialect with nothing to say across siblings omits the interface. |
+| Output projection | declined at seam 1.2 (D46), and conforming. What it would add is a catalogue of the fit's estimates and their intervals, scoped by predictor, read off Compute's fit result — a change to the dialect, not to the seam. |
 
 Three things it shows that the reference dialect cannot.
 
@@ -393,5 +457,8 @@ expected is the least examined kind of evidence.
 - [ ] Cross-sibling invariants declared or deliberately declined — and if declared, ids owned and
       stable, descriptions written, comparators deterministic, and the clean case pinned as well as
       the dirty one.
+- [ ] Output projection declared or deliberately declined — and if declared, names neutral and
+      distinct, each described, shape labels declared exactly where a shape applies, the snapshot
+      deterministic, and the refusal case pinned as well as the reading.
 - [ ] Corpus authored, every family populated, every vocabulary term covered.
 - [ ] Harness seen to go red before it was trusted to go green.

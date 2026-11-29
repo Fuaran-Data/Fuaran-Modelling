@@ -276,8 +276,9 @@ let packCases: PackCase list =
             Body = """{"maxIter":0}""" }
         Expect = PackRefused "malformed" } ]
 
-/// The Compute dialect's corpus, whole. It declares no invariants, so it carries no invariant
-/// family, and the harness reports the declined obligation as a passing check.
+/// The Compute dialect's corpus, whole. It declares no invariants and reads no outputs (D46), so
+/// it carries neither optional family, and the harness reports each declined obligation as a
+/// passing check.
 let corpus: DialectCorpus =
     { CorpusVersion = Conformance.corpusVersion
       SeamVersion = SeamVersion.current
@@ -287,7 +288,8 @@ let corpus: DialectCorpus =
       Validator = validatorCases
       Gates = gateCases
       Packs = packCases
-      Invariants = [] }
+      Invariants = []
+      Outputs = [] }
 
 let rendered () : string = Conformance.renderCorpus corpus
 

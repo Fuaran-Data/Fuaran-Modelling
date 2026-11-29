@@ -273,6 +273,30 @@ let invariantCases: InvariantCase list =
           [ { InvariantId = ReferenceDialect.transformConsistencyId
               Siblings = [ "unit-a"; "unit-b" ] } ] } ]
 
+/// The output-projection fixtures (seam 1.2, D46): artifacts, and the snapshot bytes each must
+/// read as, or a refusal. The bytes are written out here rather than computed, so the pin is a
+/// pin: a change to the snapshot computation or to its encoding moves them, and someone has to
+/// accept the diff.
+let outputCases: OutputCase list =
+    [ { Name = "outputs/estimates-intervals-and-shapes"
+        Artifact =
+          """{"estimates":{"term-a":-0.8,"term-b":0.4},"intervals":{"term-b":[0.1,0.7]},"shapes":{"term-b":"increasing"}}"""
+        Expect =
+          SnapshotBytes
+              """{"quantities":[{"name":"estimate","scope":"term-a","value":{"$type":"scalar","value":-0.8}},{"name":"estimate","scope":"term-b","value":{"$type":"scalar","value":0.4}},{"name":"estimate-interval","scope":"term-b","value":{"$type":"interval","high":0.7,"low":0.1}},{"name":"shape","scope":"term-b","value":{"$type":"categorical","label":"increasing"}}]}""" }
+      { Name = "outputs/an-empty-artifact-reads-as-an-empty-snapshot"
+        Artifact = "{}"
+        Expect = SnapshotBytes """{"quantities":[]}""" }
+      { Name = "outputs/an-unknown-member-is-refused"
+        Artifact = """{"residuals":{"term-a":0.1}}"""
+        Expect = ArtifactRefused }
+      { Name = "outputs/an-undeclared-shape-is-refused"
+        Artifact = """{"shapes":{"term-a":"wavy"}}"""
+        Expect = ArtifactRefused }
+      { Name = "outputs/an-inverted-interval-is-refused"
+        Artifact = """{"intervals":{"term-a":[0.5,0.1]}}"""
+        Expect = ArtifactRefused } ]
+
 /// The reference dialect's corpus, whole.
 let corpus: DialectCorpus =
     { CorpusVersion = Conformance.corpusVersion
@@ -283,7 +307,8 @@ let corpus: DialectCorpus =
       Validator = validatorCases
       Gates = gateCases
       Packs = packCases
-      Invariants = invariantCases }
+      Invariants = invariantCases
+      Outputs = outputCases }
 
 /// The corpus as it is stored, byte for byte.
 let rendered () : string = Conformance.renderCorpus corpus

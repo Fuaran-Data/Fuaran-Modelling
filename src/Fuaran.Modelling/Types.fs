@@ -280,6 +280,25 @@ module OutcomeSnapshot =
     let failedGates (o: OutcomeSnapshot) : GateVerdict list =
         o.Gates |> List.filter (fun g -> not g.Passed)
 
+/// What a dialect read off one fit, and what a criteria set said about it (D46): the output
+/// snapshot and, where a set judged it, the scorecard — joined to the fit's outcome by the
+/// outcome's own composite key.
+///
+/// Beside the outcome rather than inside it, on purpose. The outcome is what an execution
+/// backend reported, and the backend knows nothing of the domain; the snapshot is computed
+/// after the fit by the dialect, from the artifact, so it arrives as its own recorded act.
+/// The key is unchanged by it: a fit is the fit it was whatever was later read off it.
+type OutputRecord =
+    {
+        Key: CompositeKey
+        Snapshot: OutputSnapshot
+        /// The scorecard, stamped with the hash of the registered set that judged it. `None`
+        /// where no set judged the snapshot — a snapshot without a question, not a snapshot
+        /// that passed one.
+        Scorecard: Scorecard option
+        RecordedAt: string
+    }
+
 /// A curator's verdict on a spec state.
 ///
 /// `Kill` is a VERDICT, not a deletion: an abandoned branch is informative precisely
@@ -479,15 +498,19 @@ type StateOrigin =
 /// and then stood down has said three things, and the sequence is what a later reader needs
 /// in order to understand a consensus that took work to reach.
 type SpecState =
-    { Id: StateId
-      Label: string
-      Parent: StateId option
-      Origin: StateOrigin
-      Payload: SpecPayload
-      Curations: CurationRecord list
-      Outcomes: OutcomeSnapshot list
-      Divergences: DivergenceDeclaration list
-      Assents: AssentRecord list }
+    {
+        Id: StateId
+        Label: string
+        Parent: StateId option
+        Origin: StateOrigin
+        Payload: SpecPayload
+        Curations: CurationRecord list
+        Outcomes: OutcomeSnapshot list
+        Divergences: DivergenceDeclaration list
+        Assents: AssentRecord list
+        /// Output snapshots and scorecards, at most one per outcome, in the order recorded (D46).
+        Outputs: OutputRecord list
+    }
 
 /// Why an op was refused by the fold. Enumerable data, never a bare error string: a
 /// refusal names the failure so a caller can enumerate what to do instead.
@@ -521,6 +544,15 @@ type Rejection =
     /// collision. The node held first stays and the op is refused, where the history used to
     /// replace it silently.
     | HistoryCollision of nodeId: string
+    /// An output record keyed by a composite key the state carries no outcome for. A snapshot
+    /// is read off a fit, so a snapshot of no recorded fit is read off nothing.
+    | UnknownOutcome of StateId * CompositeKey
+    /// A second output record for one fit on one state (D46). The scorecard history is a
+    /// history of different fits judged, never of one fit re-judged until it passed.
+    | DuplicateOutput of StateId * CompositeKey
+    /// A criteria registration whose stated hash is not the hash of the set it carries. A
+    /// scorecard cites the hash, so a hash naming another set makes every citation of it wrong.
+    | CriteriaHashMismatch of stated: string * minted: string
 
 [<RequireQualifiedAccess>]
 module Rejection =
@@ -559,6 +591,27 @@ module Rejection =
             "the history already holds node '"
             + id
             + "' for different content — a content-id collision, so the op is refused"
+        | UnknownOutcome(id, key) ->
+            "state '"
+            + id
+            + "' carries no outcome for the fit on vintage '"
+            + key.DatasetVersion
+            + "' (spec hash "
+            + key.SpecHash
+            + ") — an output snapshot is read off a recorded fit"
+        | DuplicateOutput(id, key) ->
+            "state '"
+            + id
+            + "' already carries an output record for the fit on vintage '"
+            + key.DatasetVersion
+            + "' (spec hash "
+            + key.SpecHash
+            + ")"
+        | CriteriaHashMismatch(stated, minted) ->
+            "a criteria registration states hash "
+            + stated
+            + " but its set hashes to "
+            + minted
 
 /// Why one branch of a replay did not land.
 ///
@@ -705,6 +758,11 @@ type Exploration =
         /// campaign would lose the accumulation, and the accumulation is the entire signal
         /// — one replay says nothing, and the design says so in as many words.
         Replays: ReplayReceipt list
+        /// The criteria sets registered against this exploration, in the order registered
+        /// (D46). The first is the run's pre-registration; every later one is a recorded
+        /// change of rules, with its reason. A LOG, so which set judged which branch stays
+        /// answerable after the rules move.
+        Criteria: CriteriaRegistration list
     }
 
 [<RequireQualifiedAccess>]
@@ -717,4 +775,5 @@ module Exploration =
           Head = None
           Proposals = Map.empty
           Resolutions = Map.empty
-          Replays = [] }
+          Replays = []
+          Criteria = [] }

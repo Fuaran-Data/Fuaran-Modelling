@@ -115,6 +115,11 @@ module Session =
         // it. Anchoring the receipt into one participant's line would put a fact about ten
         // branches inside the closure of one, and leave it out of the other nine.
         | Replay _ -> s.Cursor
+        // A criteria registration concerns the run, not a branch (D46), so it hangs where a
+        // receipt does and claims no mark either; an output record is line-local, like the
+        // annotation it is keyed to.
+        | Register _ -> s.Cursor
+        | Score sc -> mark (stateKey sc.StateId)
         | Propose p -> mark (stateKey p.Proposal.From)
         | Resolve r ->
             match Map.tryFind r.ProposalId s.Record.Proposals with
@@ -141,6 +146,8 @@ module Session =
         // Claims nothing — see `anchorOf`. A receipt that took a branch's mark would put the
         // next op on that branch downstream of a campaign it has nothing to do with.
         | Replay _ -> marks
+        | Register _ -> marks
+        | Score sc -> Map.add (stateKey sc.StateId) nodeId marks
         | Propose p -> Map.add (proposalKey p.Proposal.ProposalId) nodeId marks
         | Resolve r ->
             let marks = Map.add (proposalKey r.ProposalId) nodeId marks
@@ -382,12 +389,14 @@ module Session =
     ///      `Curate` is the only op that can take liveness away. A creator left behind a
     ///      concurrent kill is therefore the whole of the first failure face — the kill
     ///      folds first and the fork it must precede is refused as `KilledState`.
-    ///   1. State ops (`Curate` / `Annotate` / `Declare` / `Assent` / `ReturnTo`): each already
+    ///   1. State ops (`Curate` / `Annotate` / `Score` / `Declare` / `Assent` / `ReturnTo`): each already
     ///      claims its state's mark, so two of them on one state are never concurrent.
     ///   2. **A receipt observes, so it folds last.** `Replay` is the one op deliberately
     ///      anchored on the cursor and claiming no mark (see `anchorOf`), so the branches
     ///      its `Requested` names are NOT its DAG ancestors — the second failure face,
-    ///      `UnknownState`. Deferring it costs nothing: no other op reads `e.Replays`.
+    ///      `UnknownState`. Deferring it costs nothing: no other op reads `e.Replays`. A criteria
+    ///      registration is anchored the same way and folds here for the same reason: no other
+    ///      op reads `e.Criteria` in the fold (D46).
     let private foldRank (op: ExplorationOp) : int =
         match op with
         | Seed _
@@ -399,8 +408,10 @@ module Session =
         | Curate _
         | Annotate _
         | Declare _
+        | Score _
         | Assent _ -> 1
-        | Replay _ -> 2
+        | Replay _
+        | Register _ -> 2
 
     /// The deterministic global order over a whole DAG: one topological sort of ALL nodes,
     /// draining the eligible frontier by `(foldRank, id)`. A pure function of the DAG, so

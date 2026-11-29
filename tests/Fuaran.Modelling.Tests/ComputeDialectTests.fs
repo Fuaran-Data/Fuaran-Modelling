@@ -613,3 +613,45 @@ let tests =
                   "Fuaran.Compute.DataFrame"
                   "the Compute dialect's own assembly does reference Compute"
           } ]
+
+[<Tests>]
+let outputObligationTests =
+    testList
+        "Compute dialect / the output obligation (seam 1.2, D46)"
+        [ test "the Compute dialect declines the output obligation, visibly and conformingly" {
+              // D46: optional, so the Compute dialect (data#10) declines it at this seam minor and
+              // keeps conforming against its own corpus, which carries no output family.
+              Expect.isEmpty (Seam.quantities ComputeDialect.dialect) "no catalogue"
+              Expect.isError (Seam.snapshot ComputeDialect.dialect "{}") "and no snapshot to ask for"
+
+              let shape =
+                  Conformance.run ComputeDialect.dialect ComputeCorpusFixtures.corpus
+                  |> List.filter (fun r -> r.Family = "outputs")
+
+              Expect.isNonEmpty shape "the family reports rather than vanishing"
+              Expect.isTrue (shape |> List.forall (fun r -> r.Passed)) "and it reports a pass"
+          }
+
+          test "output fixtures run against a dialect that declares no quantities are caught" {
+              let failed =
+                  Conformance.run ComputeDialect.dialect CorpusFixtures.corpus
+                  |> Conformance.failedCodes
+
+              Expect.contains failed Codes.outputUndeclared "fixtures for an obligation the dialect declines"
+          }
+
+          test "a criteria set naming any quantity is refused against the Compute dialect's empty catalogue" {
+              let c: Criterion =
+                  { Id = "c1"
+                    Quantity = "estimate"
+                    Scope = ""
+                    Unit = None
+                    Expectation = Sign Positive
+                    Force = Hard
+                    Source = SourceRef "s"
+                    Strength = Weak }
+
+              match Seam.checkCriteria ComputeDialect.dialect [ c ] with
+              | [ UndeclaredQuantity("c1", "estimate", []) ] -> ()
+              | other -> failtestf "expected one undeclared-quantity refusal, got %A" other
+          } ]

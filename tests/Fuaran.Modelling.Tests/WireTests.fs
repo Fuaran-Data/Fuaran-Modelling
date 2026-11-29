@@ -334,7 +334,8 @@ let tests =
                     SeparatedIn = [ "unit-b" ]
                     UnreadIn = []
                     OutOfScopeIn = []
-                    AbsentIn = [ "unit-c" ] }
+                    AbsentIn = [ "unit-c" ]
+                    RemovedByCriteriaIn = [] }
           }
 
           test "a set with no members beyond the reference round-trips, and so does the whole forest view" {
@@ -355,7 +356,9 @@ let tests =
                       [ { State = "a"
                           Reading = 0.4
                           Distance = 0.0 } ]
-                    Unread = [] }
+                    Unread = []
+                    RemovedByCriteria = []
+                    ReferenceFailures = [] }
 
               roundTrip Wire.encodeIndistinguishabilitySet Wire.decodeIndistinguishabilitySet "set" set
 

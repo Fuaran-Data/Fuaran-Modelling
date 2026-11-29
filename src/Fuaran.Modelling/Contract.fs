@@ -122,6 +122,38 @@ module Contract =
           Rationale = "fixture rationale"
           ProposedBy = "explorer" }
 
+    /// A hard criterion on a neutral quantity (D46): its estimate in the whole model is
+    /// expected positive.
+    let private criterion: Criterion =
+        { Id = "c1"
+          Quantity = "estimate"
+          Scope = ""
+          Unit = None
+          Expectation = Sign Positive
+          Force = Hard
+          Source = SourceRef "fixture-source"
+          Strength = Typical }
+
+    let private registration: CriteriaRegistration =
+        { Hash = Criteria.hash [ criterion ]
+          Criteria = [ criterion ]
+          Reason = ""
+          RegisteredBy = "curator"
+          RegisteredAt = "2026-01-01T00:00:00Z" }
+
+    let private outputSnapshot: OutputSnapshot =
+        { Quantities =
+            [ { Name = "estimate"
+                Scope = ""
+                Unit = None
+                Value = Scalar 0.5 } ] }
+
+    let private outputRecord: OutputRecord =
+        { Key = snapshot.Key
+          Snapshot = outputSnapshot
+          Scorecard = Some(Criteria.evaluate Criteria.noBaselines [ criterion ] outputSnapshot)
+          RecordedAt = "2026-01-01T00:00:00Z" }
+
     /// One representative value per op kind. The corpus quantifies over this list, so a
     /// new op kind that nobody added a sample for fails the coverage gate rather than
     /// slipping through untested.
@@ -159,6 +191,11 @@ module Contract =
               { StateId = "s2"
                 Record = assentRecord "fixture-party" Endorse }
           ReplayKind, Replay { Receipt = receipt }
+          RegisterKind, Register { Registration = registration }
+          ScoreKind,
+          Score
+              { StateId = "s2"
+                Record = outputRecord }
           ProposeKind, Propose { Proposal = proposal }
           ResolveKind,
           Resolve
@@ -195,6 +232,13 @@ module Contract =
           // complete and is not.
           "unknown-replay-refusal",
           "{\"$type\":\"replay\",\"receipt\":{\"replayId\":\"r1\",\"datasetVersion\":\"v2\",\"requested\":[\"s1\"],\"landed\":[],\"refused\":[{\"state\":\"s1\",\"refusal\":{\"$type\":\"ranOutOfPatience\"}}],\"replayedBy\":\"c\",\"replayedAt\":\"t\"}}"
+          // An expectation or a verdict this reader does not know is REFUSED rather than read as
+          // a nearby one (D46): a criterion silently re-read as another judges by rules nobody
+          // registered, and a verdict collapsed into `pass` or `fail` is a scorecard that lies.
+          "unknown-expectation",
+          "{\"$type\":\"register\",\"registration\":{\"criteria\":[{\"expectation\":{\"$type\":\"plausible\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c\",\"quantity\":\"q\",\"source\":\"s\",\"strength\":\"firm\"}],\"hash\":\"h\",\"reason\":\"\",\"registeredAt\":\"t\",\"registeredBy\":\"c\"}}"
+          "unknown-score-verdict",
+          "{\"$type\":\"score\",\"record\":{\"key\":{\"datasetVersion\":\"v\",\"providerId\":\"p\",\"providerVersion\":\"1\",\"seed\":\"1\",\"specHash\":\"h\"},\"recordedAt\":\"t\",\"scorecard\":{\"criteriaHash\":\"h\",\"rows\":[{\"criterionId\":\"c\",\"force\":{\"$type\":\"hard\"},\"source\":\"s\",\"strength\":\"firm\",\"verdict\":{\"$type\":\"probably\"}}]},\"snapshot\":{\"quantities\":[]}},\"stateId\":\"s1\"}"
           "not-an-object", "\"return\"" ]
 
     /// The whole fixture corpus: a round-trip case per op kind, plus every reject.
@@ -266,7 +310,8 @@ module Contract =
                     Curations = []
                     Outcomes = []
                     Divergences = []
-                    Assents = [] }),
+                    Assents = []
+                    Outputs = [] }),
           "{\"curations\":[],\"id\":\"s1\",\"label\":\"root\",\"origin\":{\"$type\":\"seeded\"},\"outcomes\":[],\"payload\":{\"body\":\"{}\",\"dialect\":\"reference\",\"format\":\"json\",\"specHash\":\"h\"}}"
           // The same argument, one level up and one level along. An exploration that has seen
           // no replay campaign, and a forest that declares no correction thresholds, both
@@ -368,7 +413,20 @@ module Contract =
                     Stated = [ unitOf "g"; unitOf "kg" ]
                     Unstated = true }
           ),
-          "{\"$type\":\"mismatchedUnits\",\"declared\":\"kg\",\"metric\":\"holdoutError\",\"stated\":[\"g\",\"kg\"],\"unstated\":true}" ]
+          "{\"$type\":\"mismatchedUnits\",\"declared\":\"kg\",\"metric\":\"holdoutError\",\"stated\":[\"g\",\"kg\"],\"unstated\":true}"
+          // A criteria set's bytes and its hash (D46), pinned together: the hash is SHA-256 over
+          // exactly these bytes, so a host in another language can mint it from the pin alone,
+          // and an encoder change that moved either would move every scorecard's citation.
+          Wire.renderCriteria [ criterion ],
+          "[{\"expectation\":{\"$type\":\"sign\",\"polarity\":\"positive\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c1\",\"quantity\":\"estimate\",\"source\":\"fixture-source\",\"strength\":\"typical\"}]"
+          Criteria.hash [ criterion ], "4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f"
+          // A scorecard row shows its source and strength beside its verdict, value and margin,
+          // whatever its force (M5).
+          Wire.renderScorecard (Criteria.evaluate Criteria.noBaselines [ criterion ] outputSnapshot),
+          "{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]}"
+          // An output record judged by no set carries no `scorecard` key.
+          Canonical.write Rendering.CrossHost (Wire.encodeOutputRecord { outputRecord with Scorecard = None }),
+          "{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}}" ]
 
     // ---- laws ----------------------------------------------------------------
 
@@ -1505,6 +1563,119 @@ module Contract =
 
     /// Every law, in one pass. A host that runs this and gets all-passed has certified
     /// the substrate's promises against its own build.
+    /// Output criteria are pre-registered, cited and respected (D46). Four claims over the
+    /// indistinguishability fixture:
+    ///
+    ///   * the set's hash does not depend on the order it was declared in;
+    ///   * a scorecard citing a set the record never registered is refused, and so is a change
+    ///     of rules on a started run that gives no reason;
+    ///   * a branch within the margin whose scorecard fails a hard criterion leaves the set,
+    ///     named with the criterion — and a branch with no scorecard does not;
+    ///   * a soft or report criterion that fails removes nothing.
+    let outputCriteriaLaw () : LawResult =
+        let hard = criterion
+
+        let soft =
+            { criterion with
+                Id = "c2"
+                Force = Soft 1.0 }
+
+        let reportOnly =
+            { criterion with
+                Id = "c3"
+                Force = Report }
+
+        let set = [ hard; soft; reportOnly ]
+        let orderBlind = Criteria.hash set = Criteria.hash (List.rev set)
+
+        let e0 = indistinguishabilityFixture ()
+
+        let key (state: StateId) =
+            { SpecHash = "h-" + state
+              DatasetVersion = "v1"
+              Seed = "7"
+              ProviderId = "reference"
+              ProviderVersion = "1" }
+
+        let reads (x: float) =
+            { Quantities =
+                [ { Name = "estimate"
+                    Scope = ""
+                    Unit = None
+                    Value = Scalar x } ] }
+
+        let unregistered =
+            Scoring.score
+                e0
+                "near"
+                { Key = key "near"
+                  Snapshot = reads -1.0
+                  Scorecard = Some(Criteria.evaluate Criteria.noBaselines set (reads -1.0))
+                  RecordedAt = "t" }
+
+        let unreasoned = Scoring.register e0 set "" "curator" "t"
+
+        let fold (e: Exploration) (op: Result<ExplorationOp, ScoringRefusal>) =
+            match op with
+            | Error r -> failwith (ScoringRefusal.describe r)
+            | Ok op ->
+                match Reducer.apply op e with
+                | Ok e -> e
+                | Error r -> failwith (Rejection.describe r)
+
+        let registered =
+            fold e0 (Scoring.register e0 set "the rules for this run" "curator" "t")
+
+        let judged =
+            [ "reference", 1.0; "near", -1.0 ]
+            |> List.fold
+                (fun e (state, x) -> fold e (Scoring.judge Criteria.noBaselines e state (key state) (reads x) "t"))
+                registered
+
+        let softOnly =
+            let e =
+                fold e0 (Scoring.register e0 [ soft; reportOnly ] "soft rules" "curator" "t")
+
+            fold e (Scoring.judge Criteria.noBaselines e "near" (key "near") (reads -1.0) "t")
+
+        let setOf (e: Exploration) =
+            match Indistinguishability.declare e "holdoutError" 0.05 EveryAlternative with
+            | Error r -> failwith (IndistinguishabilityRefusal.describe r)
+            | Ok d ->
+                match Indistinguishability.report (Some d) "reference" e with
+                | Derived s -> s
+                | other -> failwithf "the output-criteria law's fixture derived no set: %A" other
+
+        let removedByHard = setOf judged
+        let keptUnderSoft = setOf softOnly
+
+        let holds =
+            orderBlind
+            && (match unregistered with
+                | Error(UnregisteredCriteria _) -> true
+                | _ -> false)
+            && (match unreasoned with
+                | Error(UnreasonedChange _) -> true
+                | _ -> false)
+            && (removedByHard.Members |> List.map (fun m -> m.State)) = [ "reference" ]
+            && (removedByHard.RemovedByCriteria |> List.map (fun r -> r.State, r.Criteria)) = [ "near", [ "c1" ] ]
+            && (keptUnderSoft.Members |> List.map (fun m -> m.State)) = [ "reference"; "near" ]
+            && List.isEmpty keptUnderSoft.RemovedByCriteria
+
+        law
+            "output-criteria"
+            holds
+            (if holds then
+                 "hash order-blind; unregistered and unreasoned refused; a hard failure leaves the set by name, a soft one does not"
+             else
+                 sprintf
+                     "orderBlind=%b unregistered=%A unreasoned=%A hard=%A soft=%A"
+                     orderBlind
+                     unregistered
+                     unreasoned
+                     removedByHard
+                     keptUnderSoft)
+
     let laws (hashFn: HashFn) : LawResult list =
         [ defaultDenyLaw ()
           refusalEnumeratesLaw ()
@@ -1522,7 +1693,8 @@ module Contract =
           indistinguishabilitySetLaw ()
           indistinguishabilityVocabularyLaw ()
           gateUnitLaw ()
-          seriesUnitLaw () ]
+          seriesUnitLaw ()
+          outputCriteriaLaw () ]
 
     /// The laws as a single verdict.
     let certify (hashFn: HashFn) : Result<unit, string> =

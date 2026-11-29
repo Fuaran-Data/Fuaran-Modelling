@@ -82,14 +82,17 @@ module Wire =
         | [] -> []
         | _ -> [ name, JArr(xs |> List.map encode) ]
 
-    /// An optional string field: absent key ⇒ `None`. Absence is not an error.
-    let private optStrField (name: string) (el: JVal) : Result<string option, string> =
+    /// An optional field of any shape: absent key ⇒ `None`. Absence is not an error.
+    let private optField (name: string) (d: JVal -> Result<'T, string>) (el: JVal) : Result<'T option, string> =
         match el with
         | JObj fields ->
             match fields |> List.tryFind (fun (k, _) -> k = name) with
             | None -> Ok None
-            | Some(_, v) -> Decode.asString v |> Result.map Some
+            | Some(_, v) -> d v |> Result.map Some
         | _ -> Error("expected object for '" + name + "'")
+
+    /// An optional string field: absent key ⇒ `None`.
+    let private optStrField (name: string) (el: JVal) : Result<string option, string> = optField name Decode.asString el
 
     /// Add a key only when the option is populated — the no-null discipline.
     let private optKey (name: string) (v: string option) : (string * JVal) list =
@@ -316,6 +319,324 @@ module Wire =
                   RecordedAt = recordedAt }
         }
 
+    // ---- output criteria (D46) -----------------------------------------------
+    //
+    //  The criterion encoder is `Criteria.encodeCriterion` — the one the set's hash is minted
+    //  over — so the bytes a set is stored as are the bytes it is identified by. Everything
+    //  else here follows the house shape: tagged unions, an empty scope or an absent unit an
+    //  absent key.
+
+    let encodeQuantityValue (v: QuantityValue) : JVal =
+        match v with
+        | Scalar x -> Canonical.typed "scalar" [ "value", JFloat x ]
+        | Interval(low, high) -> Canonical.typed "interval" [ "low", JFloat low; "high", JFloat high ]
+        | Distribution buckets ->
+            Canonical.typed
+                "distribution"
+                [ "buckets", JObj(buckets |> Map.toList |> List.map (fun (k, x) -> k, JFloat x)) ]
+        | Categorical label -> Canonical.typed "categorical" [ "label", JStr label ]
+
+    let decodeQuantityValue (el: JVal) : Result<QuantityValue, string> =
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "scalar" ->
+                let! x = floatField "value" el
+                return Scalar x
+            | "interval" ->
+                let! low = floatField "low" el
+                let! high = floatField "high" el
+
+                if low > high then
+                    return! Error(sprintf "an interval's low %g is above its high %g" low high)
+                else
+                    return Interval(low, high)
+            | "distribution" ->
+                let! bucketsEl = Decode.getProp "buckets" el
+                let! buckets = decodeDiagnostics bucketsEl
+
+                if Map.isEmpty buckets then
+                    return! Error "a distribution carries at least one bucket"
+                else
+                    return Distribution buckets
+            | "categorical" ->
+                let! label = Decode.strField "label" el
+                return Categorical label
+            | other -> return! unknownTag "quantity value" other [ "scalar"; "interval"; "distribution"; "categorical" ]
+        }
+
+    let private optScopeKey (scope: string) : (string * JVal) list =
+        if scope = "" then [] else [ "scope", JStr scope ]
+
+    let private optScopeField (el: JVal) : Result<string, string> =
+        optStrField "scope" el |> Result.map (Option.defaultValue "")
+
+    let encodeQuantity (q: Quantity) : JVal =
+        JObj(
+            [ "name", JStr q.Name ]
+            @ optScopeKey q.Scope
+            @ optUnitKey "unit" q.Unit
+            @ [ "value", encodeQuantityValue q.Value ]
+        )
+
+    let decodeQuantity (el: JVal) : Result<Quantity, string> =
+        res {
+            let! name = Decode.strField "name" el
+            let! scope = optScopeField el
+            let! unit = optUnitField "unit" el
+            let! valueEl = Decode.getProp "value" el
+            let! value = decodeQuantityValue valueEl
+
+            return
+                { Name = name
+                  Scope = scope
+                  Unit = unit
+                  Value = value }
+        }
+
+    let encodeOutputSnapshot (s: OutputSnapshot) : JVal =
+        JObj [ "quantities", JArr(s.Quantities |> List.map encodeQuantity) ]
+
+    let decodeOutputSnapshot (el: JVal) : Result<OutputSnapshot, string> =
+        listField "quantities" decodeQuantity el
+        |> Result.map (fun qs -> { Quantities = qs })
+
+    let private decodePolarity (s: string) : Result<Polarity, string> =
+        match s with
+        | "positive" -> Ok Positive
+        | "negative" -> Ok Negative
+        | other -> Error("unknown polarity '" + other + "' (expected positive | negative)")
+
+    let private decodeBaseline (s: string) : Result<StabilityBaseline, string> =
+        match s with
+        | "liveModel" -> Ok LiveModel
+        | "previousVintage" -> Ok PreviousVintage
+        | "siblingSet" -> Ok SiblingSet
+        | other ->
+            Error(
+                "unknown baseline '"
+                + other
+                + "' (expected liveModel | previousVintage | siblingSet)"
+            )
+
+    let private decodeStrength (s: string) : Result<Strength, string> =
+        match s with
+        | "firm" -> Ok Firm
+        | "typical" -> Ok Typical
+        | "weak" -> Ok Weak
+        | other -> Error("unknown strength '" + other + "' (expected firm | typical | weak)")
+
+    let decodeExpectation (el: JVal) : Result<Expectation, string> =
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "sign" ->
+                let! text = Decode.strField "polarity" el
+                let! p = decodePolarity text
+                return Sign p
+            | "band" ->
+                let! low = floatField "low" el
+                let! high = floatField "high" el
+                return Band(low, high)
+            | "ordering" ->
+                let! scopes = listField "scopes" Decode.asString el
+                return Ordering scopes
+            | "shape" ->
+                let! shapeId = Decode.strField "shapeId" el
+                return Shape shapeId
+            | "stability" ->
+                let! maxMove = floatField "maxMove" el
+                let! text = Decode.strField "against" el
+                let! against = decodeBaseline text
+                return Stability(maxMove, against)
+            | "concordance" ->
+                let! evidence = Decode.strField "evidence" el
+                let! value = floatField "value" el
+                let! tolerance = floatField "tolerance" el
+                return Concordance(SourceRef evidence, value, tolerance)
+            | other -> return! unknownTag "expectation" other (ExpectationKind.all |> List.map ExpectationKind.encode)
+        }
+
+    let decodeForce (el: JVal) : Result<Force, string> =
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "hard" -> return Hard
+            | "soft" ->
+                let! weight = floatField "weight" el
+                return Soft weight
+            | "report" -> return Report
+            | other -> return! unknownTag "force" other [ "hard"; "soft"; "report" ]
+        }
+
+    let encodeCriterion (c: Criterion) : JVal = Criteria.encodeCriterion c
+
+    let decodeCriterion (el: JVal) : Result<Criterion, string> =
+        res {
+            let! id = Decode.strField "id" el
+            let! quantity = Decode.strField "quantity" el
+            let! scope = optScopeField el
+            let! unit = optUnitField "unit" el
+            let! expectationEl = Decode.getProp "expectation" el
+            let! expectation = decodeExpectation expectationEl
+            let! forceEl = Decode.getProp "force" el
+            let! force = decodeForce forceEl
+            let! source = Decode.strField "source" el
+            let! strengthText = Decode.strField "strength" el
+            let! strength = decodeStrength strengthText
+
+            return
+                { Id = id
+                  Quantity = quantity
+                  Scope = scope
+                  Unit = unit
+                  Expectation = expectation
+                  Force = force
+                  Source = SourceRef source
+                  Strength = strength }
+        }
+
+    let private encodeVerdict (v: Verdict) : JVal =
+        match v with
+        | Pass -> Canonical.typed "pass" []
+        | Fail -> Canonical.typed "fail" []
+        | Unevaluated reason -> Canonical.typed "unevaluated" [ "reason", JStr reason ]
+
+    let private decodeVerdict (el: JVal) : Result<Verdict, string> =
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "pass" -> return Pass
+            | "fail" -> return Fail
+            | "unevaluated" ->
+                let! reason = Decode.strField "reason" el
+                return Unevaluated reason
+            | other -> return! unknownTag "verdict" other [ "pass"; "fail"; "unevaluated" ]
+        }
+
+    let encodeScoreRow (r: ScoreRow) : JVal =
+        JObj(
+            [ "criterionId", JStr r.CriterionId
+              "force", Criteria.encodeForce r.Force
+              "source", JStr(SourceRef.value r.Source)
+              "strength", JStr(Criteria.encodeStrength r.Strength)
+              "verdict", encodeVerdict r.Verdict ]
+            @ (match r.Value with
+               | Some v -> [ "value", encodeQuantityValue v ]
+               | None -> [])
+            @ (match r.Margin with
+               | Some m -> [ "margin", JFloat m ]
+               | None -> [])
+        )
+
+    let decodeScoreRow (el: JVal) : Result<ScoreRow, string> =
+        res {
+            let! criterionId = Decode.strField "criterionId" el
+            let! forceEl = Decode.getProp "force" el
+            let! force = decodeForce forceEl
+            let! source = Decode.strField "source" el
+            let! strengthText = Decode.strField "strength" el
+            let! strength = decodeStrength strengthText
+            let! verdictEl = Decode.getProp "verdict" el
+            let! verdict = decodeVerdict verdictEl
+            let! value = optField "value" decodeQuantityValue el
+            let! margin = optField "margin" Decode.asFloat el
+
+            return
+                { CriterionId = criterionId
+                  Force = force
+                  Source = SourceRef source
+                  Strength = strength
+                  Verdict = verdict
+                  Value = value
+                  Margin = margin }
+        }
+
+    let encodeScorecard (s: Scorecard) : JVal =
+        JObj
+            [ "criteriaHash", JStr s.CriteriaHash
+              "rows", JArr(s.Rows |> List.map encodeScoreRow) ]
+
+    let decodeScorecard (el: JVal) : Result<Scorecard, string> =
+        res {
+            let! hash = Decode.strField "criteriaHash" el
+            let! rows = listField "rows" decodeScoreRow el
+            return { CriteriaHash = hash; Rows = rows }
+        }
+
+    let encodeOutputRecord (r: OutputRecord) : JVal =
+        JObj(
+            [ "key", encodeCompositeKey r.Key
+              "snapshot", encodeOutputSnapshot r.Snapshot
+              "recordedAt", JStr r.RecordedAt ]
+            @ (match r.Scorecard with
+               | Some s -> [ "scorecard", encodeScorecard s ]
+               | None -> [])
+        )
+
+    let decodeOutputRecord (el: JVal) : Result<OutputRecord, string> =
+        res {
+            let! keyEl = Decode.getProp "key" el
+            let! key = decodeCompositeKey keyEl
+            let! snapshotEl = Decode.getProp "snapshot" el
+            let! snapshot = decodeOutputSnapshot snapshotEl
+            let! scorecard = optField "scorecard" decodeScorecard el
+            let! recordedAt = Decode.strField "recordedAt" el
+
+            return
+                { Key = key
+                  Snapshot = snapshot
+                  Scorecard = scorecard
+                  RecordedAt = recordedAt }
+        }
+
+    let encodeCriteriaRegistration (r: CriteriaRegistration) : JVal =
+        JObj
+            [ "hash", JStr r.Hash
+              "criteria", JArr(Criteria.canonicalOrder r.Criteria |> List.map encodeCriterion)
+              "reason", JStr r.Reason
+              "registeredBy", JStr r.RegisteredBy
+              "registeredAt", JStr r.RegisteredAt ]
+
+    /// A registration back as it states itself, its hash unchecked — what an op carries, for
+    /// the fold to judge.
+    let private decodeRegistrationAsStated (el: JVal) : Result<CriteriaRegistration, string> =
+        res {
+            let! hash = Decode.strField "hash" el
+            let! criteria = listField "criteria" decodeCriterion el
+            let! reason = Decode.strField "reason" el
+            let! registeredBy = Decode.strField "registeredBy" el
+            let! registeredAt = Decode.strField "registeredAt" el
+
+            return
+                { Hash = hash
+                  Criteria = criteria
+                  Reason = reason
+                  RegisteredBy = registeredBy
+                  RegisteredAt = registeredAt }
+        }
+
+    /// A registration back — refused when its stated hash is not its set's, because every
+    /// scorecard citing the hash would then be citing a set nobody registered.
+    let decodeCriteriaRegistration (el: JVal) : Result<CriteriaRegistration, string> =
+        decodeRegistrationAsStated el
+        |> Result.bind (fun r ->
+            let minted = Criteria.hash r.Criteria
+
+            if minted = r.Hash then
+                Ok r
+            else
+                Error(
+                    "a criteria registration states hash "
+                    + r.Hash
+                    + " but its set hashes to "
+                    + minted
+                ))
+
     // ---- refusals ------------------------------------------------------------
     //
     //  Both refusal vocabularies are encoded HERE, ahead of the records that carry them,
@@ -391,6 +712,12 @@ module Wire =
             Canonical.typed "duplicateOutcome" [ "stateId", JStr id; "key", encodeCompositeKey key ]
         | DuplicateReplay id -> Canonical.typed "duplicateReplay" [ "replayId", JStr id ]
         | HistoryCollision id -> Canonical.typed "historyCollision" [ "nodeId", JStr id ]
+        | UnknownOutcome(id, key) ->
+            Canonical.typed "unknownOutcome" [ "stateId", JStr id; "key", encodeCompositeKey key ]
+        | DuplicateOutput(id, key) ->
+            Canonical.typed "duplicateOutput" [ "stateId", JStr id; "key", encodeCompositeKey key ]
+        | CriteriaHashMismatch(stated, minted) ->
+            Canonical.typed "criteriaHashMismatch" [ "stated", JStr stated; "minted", JStr minted ]
         | IncompleteReplay id -> Canonical.typed "incompleteReplay" [ "replayId", JStr id ]
 
     let decodeRejection (el: JVal) : Result<Rejection, string> =
@@ -434,6 +761,20 @@ module Wire =
             | "historyCollision" ->
                 let! id = Decode.strField "nodeId" el
                 return HistoryCollision id
+            | "unknownOutcome" ->
+                let! id = Decode.strField "stateId" el
+                let! keyEl = Decode.getProp "key" el
+                let! key = decodeCompositeKey keyEl
+                return UnknownOutcome(id, key)
+            | "duplicateOutput" ->
+                let! id = Decode.strField "stateId" el
+                let! keyEl = Decode.getProp "key" el
+                let! key = decodeCompositeKey keyEl
+                return DuplicateOutput(id, key)
+            | "criteriaHashMismatch" ->
+                let! stated = Decode.strField "stated" el
+                let! minted = Decode.strField "minted" el
+                return CriteriaHashMismatch(stated, minted)
             | other ->
                 return!
                     unknownTag
@@ -450,7 +791,10 @@ module Wire =
                           "duplicateOutcome"
                           "duplicateReplay"
                           "incompleteReplay"
-                          "historyCollision" ]
+                          "historyCollision"
+                          "unknownOutcome"
+                          "duplicateOutput"
+                          "criteriaHashMismatch" ]
         }
 
     // ---- the vintage axis ----------------------------------------------------
@@ -774,6 +1118,7 @@ module Wire =
             let! setAsideIn = listField "setAsideIn" Decode.asString el
             let! uncuratedIn = listField "uncuratedIn" Decode.asString el
             let! absentIn = listField "absentIn" Decode.asString el
+            let! removedIn = optListField "removedByCriteriaIn" Decode.asString el
             let! divergentIn = listField "divergentIn" Decode.asString el
 
             return
@@ -927,8 +1272,29 @@ module Wire =
                   Distance = distance }
         }
 
-    let encodeIndistinguishabilitySet (s: IndistinguishabilitySet) : JVal =
+    let encodeCriteriaRemoval (r: CriteriaRemoval) : JVal =
         JObj
+            [ "state", JStr r.State
+              "reading", JFloat r.Reading
+              "distance", JFloat r.Distance
+              "criteria", JArr(r.Criteria |> List.map JStr) ]
+
+    let decodeCriteriaRemoval (el: JVal) : Result<CriteriaRemoval, string> =
+        res {
+            let! state = Decode.strField "state" el
+            let! reading = floatField "reading" el
+            let! distance = floatField "distance" el
+            let! criteria = listField "criteria" Decode.asString el
+
+            return
+                { State = state
+                  Reading = reading
+                  Distance = distance
+                  Criteria = criteria }
+        }
+
+    let encodeIndistinguishabilitySet (s: IndistinguishabilitySet) : JVal =
+        JObj(
             [ "reference", JStr s.Reference
               "declaration", encodeIndistinguishabilityDeclaration s.Declaration
               "datasetVersion", JStr s.DatasetVersion
@@ -939,6 +1305,12 @@ module Wire =
               // additive fields are: an absent `unread` would read as "every alternative was
               // measured", which is a claim about the evidence rather than the absence of one.
               "unread", JArr(s.Unread |> List.map JStr) ]
+            // These two ARE the additive case (D46): with no scorecard in the record nothing is
+            // removed and nothing fails, which is exactly what their absence says, and a set
+            // derived without criteria keeps the bytes it always had.
+            @ optListKey "removedByCriteria" encodeCriteriaRemoval s.RemovedByCriteria
+            @ optListKey "referenceFailures" JStr s.ReferenceFailures
+        )
 
     let decodeIndistinguishabilitySet (el: JVal) : Result<IndistinguishabilitySet, string> =
         res {
@@ -950,6 +1322,8 @@ module Wire =
             let! referenceReading = floatField "referenceReading" el
             let! members = listField "members" decodeIndistinguishabilityMember el
             let! unread = listField "unread" Decode.asString el
+            let! removed = optListField "removedByCriteria" decodeCriteriaRemoval el
+            let! referenceFailures = optListField "referenceFailures" Decode.asString el
 
             return
                 { Reference = reference
@@ -958,7 +1332,9 @@ module Wire =
                   OutOfTime = outOfTime
                   ReferenceReading = referenceReading
                   Members = members
-                  Unread = unread }
+                  Unread = unread
+                  RemovedByCriteria = removed
+                  ReferenceFailures = referenceFailures }
         }
 
     /// The report's cases are TAGS on the wire, not a set that may be missing.
@@ -1016,7 +1392,7 @@ module Wire =
         }
 
     let encodeIndistinguishabilityRecurrence (r: IndistinguishabilityRecurrence) : JVal =
-        JObj
+        JObj(
             [ "state", JStr r.State
               "label", JStr r.Label
               "indistinguishableIn", JArr(r.IndistinguishableIn |> List.map JStr)
@@ -1024,6 +1400,9 @@ module Wire =
               "unreadIn", JArr(r.UnreadIn |> List.map JStr)
               "outOfScopeIn", JArr(r.OutOfScopeIn |> List.map JStr)
               "absentIn", JArr(r.AbsentIn |> List.map JStr) ]
+            // Additive (D46): no branch removed by criteria in any sibling is the absence of the key.
+            @ optListKey "removedByCriteriaIn" JStr r.RemovedByCriteriaIn
+        )
 
     let decodeIndistinguishabilityRecurrence (el: JVal) : Result<IndistinguishabilityRecurrence, string> =
         res {
@@ -1034,6 +1413,7 @@ module Wire =
             let! unreadIn = listField "unreadIn" Decode.asString el
             let! outOfScopeIn = listField "outOfScopeIn" Decode.asString el
             let! absentIn = listField "absentIn" Decode.asString el
+            let! removedIn = optListField "removedByCriteriaIn" Decode.asString el
 
             return
                 { State = state
@@ -1042,7 +1422,8 @@ module Wire =
                   SeparatedIn = separatedIn
                   UnreadIn = unreadIn
                   OutOfScopeIn = outOfScopeIn
-                  AbsentIn = absentIn }
+                  AbsentIn = absentIn
+                  RemovedByCriteriaIn = removedIn }
         }
 
     let encodeIndistinguishabilityForestView (v: IndistinguishabilityForestView) : JVal =
@@ -1280,6 +1661,7 @@ module Wire =
             let! partlyEndorsedIn = listField "partlyEndorsedIn" Decode.asString el
             let! silentIn = listField "silentIn" Decode.asString el
             let! absentIn = listField "absentIn" Decode.asString el
+            let! removedIn = optListField "removedByCriteriaIn" Decode.asString el
             let! inTensionIn = listField "inTensionIn" Decode.asString el
 
             return
@@ -1391,6 +1773,9 @@ module Wire =
             // exactly the bytes it did before. The `divergences` byte pin already asserts the
             // shape; this field inherits it rather than restating it.
             @ optListKey "assents" encodeAssent s.Assents
+            // The same construction once more (D46): a state with no output record encodes to the
+            // bytes it always did, and a record written before outputs existed decodes unchanged.
+            @ optListKey "outputs" encodeOutputRecord s.Outputs
         )
 
     let decodeState (el: JVal) : Result<SpecState, string> =
@@ -1406,6 +1791,7 @@ module Wire =
             let! outcomes = listField "outcomes" decodeOutcome el
             let! divergences = optListField "divergences" decodeDeclaration el
             let! assents = optListField "assents" decodeAssent el
+            let! outputs = optListField "outputs" decodeOutputRecord el
 
             return
                 { Id = id
@@ -1416,7 +1802,8 @@ module Wire =
                   Curations = curations
                   Outcomes = outcomes
                   Divergences = divergences
-                  Assents = assents }
+                  Assents = assents
+                  Outputs = outputs }
         }
 
     // ---- the folded exploration ---------------------------------------------
@@ -1441,6 +1828,8 @@ module Wire =
             // campaigns encodes to exactly the bytes it always did. A byte pin asserts it
             // rather than leaving it as an intention.
             @ optListKey "replays" encodeReplayReceipt e.Replays
+            // Likewise (D46): a record nobody registered criteria against keeps its bytes.
+            @ optListKey "criteria" encodeCriteriaRegistration e.Criteria
         )
 
     let decodeExploration (el: JVal) : Result<Exploration, string> =
@@ -1463,6 +1852,7 @@ module Wire =
             let! root = optStrField "root" el
             let! head = optStrField "head" el
             let! replays = optListField "replays" decodeReplayReceipt el
+            let! criteria = optListField "criteria" decodeCriteriaRegistration el
 
             return
                 { States = states |> List.map (fun s -> s.Id, s) |> Map.ofList
@@ -1471,7 +1861,8 @@ module Wire =
                   Head = head
                   Proposals = proposals |> List.map (fun p -> p.ProposalId, p) |> Map.ofList
                   Resolutions = Map.ofList resolutions
-                  Replays = replays }
+                  Replays = replays
+                  Criteria = criteria }
         }
 
     // ---- the op vocabulary ---------------------------------------------------
@@ -1513,6 +1904,12 @@ module Wire =
         | Assent a ->
             Canonical.typed (OpKind.encode AssentKind) [ "stateId", JStr a.StateId; "record", encodeAssent a.Record ]
         | Replay r -> Canonical.typed (OpKind.encode ReplayKind) [ "receipt", encodeReplayReceipt r.Receipt ]
+        | Register r ->
+            Canonical.typed (OpKind.encode RegisterKind) [ "registration", encodeCriteriaRegistration r.Registration ]
+        | Score s ->
+            Canonical.typed
+                (OpKind.encode ScoreKind)
+                [ "stateId", JStr s.StateId; "record", encodeOutputRecord s.Record ]
         | Propose p -> Canonical.typed (OpKind.encode ProposeKind) [ "proposal", encodeProposal p.Proposal ]
         | Resolve r ->
             Canonical.typed
@@ -1601,6 +1998,18 @@ module Wire =
                 let! receiptEl = Decode.getProp "receipt" el
                 let! receipt = decodeReplayReceipt receiptEl
                 return Replay { Receipt = receipt }
+            | RegisterKind ->
+                // Read WITHOUT the hash check the folded record's decoder applies: a mismatch on
+                // an op is the fold's to refuse, as the typed `CriteriaHashMismatch`, rather than
+                // a parse failure that names no rule.
+                let! registrationEl = Decode.getProp "registration" el
+                let! registration = decodeRegistrationAsStated registrationEl
+                return Register { Registration = registration }
+            | ScoreKind ->
+                let! stateId = Decode.strField "stateId" el
+                let! recordEl = Decode.getProp "record" el
+                let! record = decodeOutputRecord recordEl
+                return Score { StateId = stateId; Record = record }
             | ProposeKind ->
                 let! proposalEl = Decode.getProp "proposal" el
                 let! proposal = decodeProposal proposalEl
@@ -2007,3 +2416,24 @@ module Wire =
 
     let parseIndistinguishabilityForestView (json: string) : Result<IndistinguishabilityForestView, string> =
         Json.parse json |> Result.bind decodeIndistinguishabilityForestView
+
+    /// Canonical bytes for an output snapshot (D46) — the form the dialect conformance corpus
+    /// pins a snapshot computation against.
+    let renderOutputSnapshot (s: OutputSnapshot) : string =
+        Canonical.write Rendering.CrossHost (encodeOutputSnapshot s)
+
+    let parseOutputSnapshot (json: string) : Result<OutputSnapshot, string> =
+        Json.parse json |> Result.bind decodeOutputSnapshot
+
+    /// Canonical bytes for a criteria set, in canonical order — the bytes its hash is over.
+    let renderCriteria (criteria: Criterion list) : string =
+        Canonical.write Rendering.CrossHost (JArr(Criteria.canonicalOrder criteria |> List.map encodeCriterion))
+
+    let parseCriteria (json: string) : Result<Criterion list, string> =
+        Json.parse json |> Result.bind (Decode.mapList decodeCriterion)
+
+    let renderScorecard (s: Scorecard) : string =
+        Canonical.write Rendering.CrossHost (encodeScorecard s)
+
+    let parseScorecard (json: string) : Result<Scorecard, string> =
+        Json.parse json |> Result.bind decodeScorecard

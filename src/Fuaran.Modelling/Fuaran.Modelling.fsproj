@@ -11,6 +11,9 @@
     <WarningsAsErrors>FS0025;$(WarningsAsErrors)</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Output criteria need only the substrate's units and canonical JSON, and the folded
+         record carries their snapshots and scorecards, so they come first (D46). -->
+    <Compile Include="Criteria.fs" />
     <Compile Include="Types.fs" />
     <Compile Include="Ops.fs" />
     <Compile Include="Reducer.fs" />

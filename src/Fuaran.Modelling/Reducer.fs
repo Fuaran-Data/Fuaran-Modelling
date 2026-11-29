@@ -210,7 +210,8 @@ module Reducer =
                       Curations = []
                       Outcomes = []
                       Divergences = []
-                      Assents = [] }
+                      Assents = []
+                      Outputs = [] }
 
                 Ok
                     { addState st e with
@@ -230,7 +231,8 @@ module Reducer =
                       Curations = []
                       Outcomes = []
                       Divergences = []
-                      Assents = [] }
+                      Assents = []
+                      Outputs = [] }
 
                 addState st e)
 
@@ -260,7 +262,8 @@ module Reducer =
                       Curations = []
                       Outcomes = []
                       Divergences = []
-                      Assents = [] }
+                      Assents = []
+                      Outputs = [] }
 
                 addState st e)
 
@@ -377,6 +380,48 @@ module Reducer =
                 { e with
                     Replays = e.Replays @ [ receipt ] })
 
+        // A registration is appended, never replaced (D46): the log is how a reader tells which
+        // set judged which branch once the rules have moved. The fold checks the one thing it can
+        // check from the op alone — that the stated hash is the set's — and nothing about the
+        // run's history, so a registration replays identically on every line that carries it.
+        // Whether a change of rules gave its reason is asked one layer out, in
+        // `Scoring.register`, against the record as a whole.
+        | Register r ->
+            let minted = Criteria.hash r.Registration.Criteria
+
+            requireSeeded e
+            |> Result.bind (fun () ->
+                if r.Registration.Hash = minted then
+                    Ok()
+                else
+                    Error(CriteriaHashMismatch(r.Registration.Hash, minted)))
+            |> Result.map (fun () ->
+                { e with
+                    Criteria = e.Criteria @ [ r.Registration ] })
+
+        // An output record joins a fit the state already carries, under that fit's own key, and
+        // once (D46). It is on the state's line, after the annotation it reads, so both checks
+        // replay on every line that carries it.
+        | Score s ->
+            match Map.tryFind s.StateId e.States with
+            | None -> Error(UnknownState s.StateId)
+            | Some st ->
+                let key = s.Record.Key
+
+                if not (st.Outcomes |> List.exists (fun o -> o.Key = key)) then
+                    Error(UnknownOutcome(s.StateId, key))
+                elif st.Outputs |> List.exists (fun o -> o.Key = key) then
+                    Error(DuplicateOutput(s.StateId, key))
+                else
+                    Ok
+                        { e with
+                            States =
+                                Map.add
+                                    st.Id
+                                    { st with
+                                        Outputs = st.Outputs @ [ s.Record ] }
+                                    e.States }
+
         | Propose p ->
             let pr = p.Proposal
 
@@ -416,7 +461,8 @@ module Reducer =
                                   Curations = []
                                   Outcomes = []
                                   Divergences = []
-                                  Assents = [] }
+                                  Assents = []
+                                  Outputs = [] }
 
                             addState st recorded)
 

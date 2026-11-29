@@ -137,6 +137,22 @@ unchanged at 1.1: the Compute dialect implements the six obligations as they sta
 optional seventh. The new corpus, `conformance/compute-fit.json`, is a second document in the existing
 format at the existing `corpusVersion`.
 
+The same draft then carries output criteria
+([D46](DECISIONS.md#d46--output-criteria-are-recorded-beside-the-fit-pre-registered-with-the-run-and-respected-by-the-set)),
+and that change is of the other kind. On the wire it is additive in the now familiar way: every
+addition is omitted when it carries nothing, so a record with no output snapshot, no registered
+criteria and no removal encodes to the bytes 0.7.0 wrote, which the byte pins assert. In the types it
+is not: records gained fields (`SpecState.Outputs`, `Exploration.Criteria`,
+`IndistinguishabilitySet.RemovedByCriteria` and `.ReferenceFailures`,
+`IndistinguishabilityRecurrence.RemovedByCriteriaIn`) and closed unions gained cases (`ExplorationOp`
+and `OpKind` the `Register` and `Score` ops, `Rejection` three refusals), so a full-literal construction
+and an exhaustive match each stop compiling until they are told about them. 0.8.0 is not tagged and no
+public consumer pins it, so the change rides the draft and does not advance it, exactly as D40 rode
+0.7.0. The seam tag moves 1.1 → 1.2, a minor on D14's test: the eighth obligation, output projection,
+is a separate optional interface (D28), so every 1.1 dialect — the Compute dialect included, which
+declines it — keeps compiling and conforming. Both corpora re-emit with the new tag, and the reference
+dialect's gains an `outputs` family.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

@@ -79,6 +79,12 @@ type Mutation =
     /// findings, the declarations, the whole priced-divergence mechanism — reads as though the
     /// question had been asked and answered well.
     | SilentComparator
+    /// The output snapshot reports a quantity its catalogue does not declare.
+    ///
+    /// The output-shaped defect: a criterion can only be registered against a declared
+    /// quantity, so a quantity outside the catalogue is one nothing can ever judge, and a
+    /// snapshot carrying it says more than the dialect admits to saying.
+    | StrayQuantity
 
 /// The reference dialect: every seam obligation, minimally and honestly.
 [<RequireQualifiedAccess>]
@@ -619,14 +625,108 @@ module ReferenceDialect =
               "a term appearing in more than one sibling carries the same transform in all of them; a sibling that differs declares a divergence"
             Compare = compareTransforms } ]
 
+    // ---- output projection (the optional eighth obligation, D46) -------------
+
+    /// The quantities this dialect reads off an artifact. Neutral by construction: a term's
+    /// estimate, its interval, and the shape the artifact reports for it — each scoped by the
+    /// term's name, none carrying a unit, because the reference dialect's terms have none.
+    let quantities: QuantityDeclaration list =
+        [ { Name = "estimate"
+            Unit = None
+            Admits = [ SignKind; BandKind; OrderingKind; StabilityKind; ConcordanceKind ]
+            Shapes = []
+            Description = "a term's estimated coefficient, scoped by the term's name, as the artifact reports it" }
+          { Name = "estimate-interval"
+            Unit = None
+            Admits = [ SignKind; BandKind ]
+            Shapes = []
+            Description = "the bounds the artifact reports for a term's estimate, scoped by the term's name" }
+          { Name = "shape"
+            Unit = None
+            Admits = [ ShapeKind ]
+            Shapes = [ "decreasing"; "flat"; "increasing" ]
+            Description = "the shape label the artifact reports for a term's response, scoped by the term's name" } ]
+
+    /// The artifact document this dialect reads: an object with up to three members, each a
+    /// map from a term's name — `estimates` to a number, `intervals` to a two-number array,
+    /// `shapes` to a label. A member it does not know is refused rather than ignored, for the
+    /// importer's reason: an artifact read in part reads as an artifact read whole.
+    let private artifactKeys = [ "estimates"; "intervals"; "shapes" ]
+
+    let private entries (name: string) (fields: (string * JVal) list) : (string * JVal) list =
+        match tryProp name fields with
+        | Some(JObj xs) -> xs
+        | _ -> []
+
+    let snapshot (artifact: string) : Result<OutputSnapshot, string> =
+        match Json.parse artifact with
+        | Error e -> Error("the artifact is not JSON: " + e)
+        | Ok el ->
+            match objFields el with
+            | None -> Error "the artifact is not an object"
+            | Some fields ->
+                match fields |> List.tryFind (fun (k, _) -> not (List.contains k artifactKeys)) with
+                | Some(k, _) -> Error("the artifact carries '" + k + "', which this dialect does not read")
+                | None ->
+                    let quantity name scope value =
+                        { Name = name
+                          Scope = scope
+                          Unit = None
+                          Value = value }
+
+                    let read (member': string) (f: string -> JVal -> Result<Quantity, string>) =
+                        entries member' fields |> List.map (fun (term, v) -> f term v)
+
+                    let all =
+                        read "estimates" (fun term v ->
+                            Decode.asFloat v
+                            |> Result.map (Scalar >> quantity "estimate" term)
+                            |> Result.mapError (fun e -> "estimate '" + term + "': " + e))
+                        @ read "intervals" (fun term v ->
+                            match Decode.mapList Decode.asFloat v with
+                            | Ok [ low; high ] when low <= high ->
+                                Ok(quantity "estimate-interval" term (Interval(low, high)))
+                            | Ok _ -> Error("interval '" + term + "' is not a [low, high] pair with low <= high")
+                            | Error e -> Error("interval '" + term + "': " + e))
+                        @ read "shapes" (fun term v ->
+                            Decode.asString v
+                            |> Result.bind (fun label ->
+                                if List.contains label [ "decreasing"; "flat"; "increasing" ] then
+                                    Ok(quantity "shape" term (Categorical label))
+                                else
+                                    Error(
+                                        "shape '" + term + "' is '" + label + "', which this dialect does not report"
+                                    )))
+
+                    match
+                        all
+                        |> List.tryPick (function
+                            | Error e -> Some e
+                            | Ok _ -> None)
+                    with
+                    | Some e -> Error e
+                    | None ->
+                        Ok
+                            { Quantities =
+                                all
+                                |> List.choose (function
+                                    | Ok q -> Some q
+                                    | Error _ -> None)
+                                |> List.sortWith (fun a b ->
+                                    match System.String.CompareOrdinal(a.Name, b.Name) with
+                                    | 0 -> System.String.CompareOrdinal(a.Scope, b.Scope)
+                                    | c -> c) }
+
     // ---- the dialect ---------------------------------------------------------
 
-    /// One object implementing both the required interface and the optional one.
+    /// One object implementing the required interface and both optional ones.
     ///
-    /// A dialect that has nothing to say across siblings simply omits the second interface —
-    /// that is what "optional" means here, and `Seam.invariants` returns an empty list for it
-    /// without a type test ever being visible to its author.
-    let private build
+    /// A dialect that has nothing to say across siblings, or reads no outputs, simply omits the
+    /// interface — that is what "optional" means here, and `Seam.invariants` and
+    /// `Seam.quantities` return an empty list for it without a type test ever being visible to
+    /// its author.
+    let private buildWith
+        (snapshotFn: string -> Result<OutputSnapshot, string>)
         (ident: DialectIdentity)
         (importFn: string -> Result<ImportOutcome<ReferenceSpec>, ImportFailure>)
         (projectFn: ReferenceSpec -> Result<SpecPayload, Finding list>)
@@ -646,7 +746,14 @@ module ReferenceDialect =
             member _.ApplyPack pack spec = packFn pack spec
 
           interface IInvariantComparators with
-              member _.Invariants = invariantFns }
+              member _.Invariants = invariantFns
+
+          interface IOutputProjection with
+              member _.Quantities = quantities
+              member _.Snapshot artifact = snapshotFn artifact }
+
+    let private build ident importFn projectFn mintFn packFn invariantFns =
+        buildWith snapshot ident importFn projectFn mintFn packFn invariantFns
 
     /// The conforming reference dialect.
     let dialect: IDialect<ReferenceSpec> =
@@ -722,3 +829,16 @@ module ReferenceDialect =
             let silent = invariants |> List.map (fun c -> { c with Compare = fun _ -> [] })
 
             build identity import project mint applyPack silent
+        | StrayQuantity ->
+            // Reads the artifact correctly and then adds one quantity nobody declared.
+            let stray (artifact: string) =
+                snapshot artifact
+                |> Result.map (fun s ->
+                    { Quantities =
+                        s.Quantities
+                        @ [ { Name = "undeclared-quantity"
+                              Scope = ""
+                              Unit = None
+                              Value = Scalar 0.0 } ] })
+
+            buildWith stray identity import project mint applyPack invariants

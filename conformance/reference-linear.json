@@ -123,6 +123,45 @@
       ]
     }
   ],
+  "outputs": [
+    {
+      "artifact": "{\"estimates\":{\"term-a\":-0.8,\"term-b\":0.4},\"intervals\":{\"term-b\":[0.1,0.7]},\"shapes\":{\"term-b\":\"increasing\"}}",
+      "expect": {
+        "$type": "snapshot",
+        "bytes": "{\"quantities\":[{\"name\":\"estimate\",\"scope\":\"term-a\",\"value\":{\"$type\":\"scalar\",\"value\":-0.8}},{\"name\":\"estimate\",\"scope\":\"term-b\",\"value\":{\"$type\":\"scalar\",\"value\":0.4}},{\"name\":\"estimate-interval\",\"scope\":\"term-b\",\"value\":{\"$type\":\"interval\",\"high\":0.7,\"low\":0.1}},{\"name\":\"shape\",\"scope\":\"term-b\",\"value\":{\"$type\":\"categorical\",\"label\":\"increasing\"}}]}"
+      },
+      "name": "outputs/estimates-intervals-and-shapes"
+    },
+    {
+      "artifact": "{}",
+      "expect": {
+        "$type": "snapshot",
+        "bytes": "{\"quantities\":[]}"
+      },
+      "name": "outputs/an-empty-artifact-reads-as-an-empty-snapshot"
+    },
+    {
+      "artifact": "{\"residuals\":{\"term-a\":0.1}}",
+      "expect": {
+        "$type": "refused"
+      },
+      "name": "outputs/an-unknown-member-is-refused"
+    },
+    {
+      "artifact": "{\"shapes\":{\"term-a\":\"wavy\"}}",
+      "expect": {
+        "$type": "refused"
+      },
+      "name": "outputs/an-undeclared-shape-is-refused"
+    },
+    {
+      "artifact": "{\"intervals\":{\"term-a\":[0.5,0.1]}}",
+      "expect": {
+        "$type": "refused"
+      },
+      "name": "outputs/an-inverted-interval-is-refused"
+    }
+  ],
   "packs": [
     {
       "expect": {
@@ -232,7 +271,7 @@
       "source": "{\"response\":\"sales\",\"intercept\":false,\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2},\"bound\":{\"lower\":0,\"upper\":1}},{\"name\":\"trend\"}]}"
     }
   ],
-  "seamVersion": "1.1",
+  "seamVersion": "1.2",
   "validator": [
     {
       "findings": [],

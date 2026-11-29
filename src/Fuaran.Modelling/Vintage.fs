@@ -497,6 +497,21 @@ type IndistinguishabilityMember =
         Distance: float
     }
 
+/// A branch within the declared margin that a declared hard criterion removed from the set
+/// (D46), and the criteria that removed it.
+///
+/// Named rather than dropped, for the reason `Unread` is: a family that silently narrowed to
+/// the branches that passed would read as a smaller family, and how much of the narrowing the
+/// criteria did is the number a reviewer most needs.
+type CriteriaRemoval =
+    {
+        State: StateId
+        Reading: float
+        Distance: float
+        /// The hard criteria its scorecard on the vintage read records as failed, by id.
+        Criteria: string list
+    }
+
 /// Which branches this record fails to distinguish from a reference, under one declaration.
 type IndistinguishabilitySet =
     {
@@ -529,6 +544,14 @@ type IndistinguishabilitySet =
         /// differently, and a set that silently narrowed to what happened to be measured would
         /// report a smaller family than the record can actually account for.
         Unread: StateId list
+        /// Branches within the margin that a hard criterion removed, in exploration order
+        /// (D46). The set is "within the margin AND passing the declared hard criteria"; these
+        /// are the first without the second.
+        RemovedByCriteria: CriteriaRemoval list
+        /// The hard criteria the REFERENCE's own scorecard records as failed. The reference
+        /// stays in its set — it is the question being asked, and every distance is from it —
+        /// so a reference the criteria would have removed says so here instead.
+        ReferenceFailures: string list
     }
 
 /// What a set query answered.
@@ -556,7 +579,7 @@ type IndistinguishabilityReport =
 /// How often one branch was indistinguishable from the reference, across a forest's siblings.
 ///
 /// The 774 recurrence machinery, applied to the third quality axis, with the caution the other
-/// two carry and one addition of its own. The five lists PARTITION the siblings a set was
+/// two carry and one addition of its own. The six lists PARTITION the siblings a set was
 /// derived in, so a state's absence from one list is always accounted for in another.
 ///
 /// Every field names a RELATION between two branches, never a merit of either. "Indistinguishable
@@ -579,6 +602,9 @@ type IndistinguishabilityRecurrence =
         OutOfScopeIn: SiblingId list
         /// Siblings whose exploration has no such branch at all.
         AbsentIn: SiblingId list
+        /// Siblings where it lay within the margin and a hard criterion removed it (D46). Its
+        /// own list, so a branch the criteria removed never reads as one the evidence separated.
+        RemovedByCriteriaIn: SiblingId list
     }
 
 /// A forest's answer to one reference's question: the per-sibling reports, and the recurrence
@@ -969,6 +995,154 @@ module Vintage =
                     |> List.map fst
                     |> List.distinct })
 
+/// Why a criteria registration or an output record was not built (D46).
+type ScoringRefusal =
+    /// The set is ill-formed on its own terms, or against the dialect's quantity catalogue.
+    | InvalidCriteria of CriterionRefusal list
+    /// The run has started — a set is registered already, or a fit has been recorded — and the
+    /// change of rules gives no reason. Pre-registration is the whole of the guard against
+    /// choosing the rules after seeing the outputs, so a change without a reason is refused.
+    | UnreasonedChange of hash: string
+    /// A scorecard cites a set this exploration never registered.
+    | UnregisteredCriteria of hash: string * registered: string list
+
+[<RequireQualifiedAccess>]
+module ScoringRefusal =
+
+    let describe (r: ScoringRefusal) : string =
+        match r with
+        | InvalidCriteria refusals -> refusals |> List.map CriterionRefusal.describe |> String.concat "; "
+        | UnreasonedChange hash ->
+            "the run has started, so registering criteria set "
+            + hash
+            + " is a change of rules, and it needs a reason"
+        | UnregisteredCriteria(hash, registered) ->
+            "the scorecard cites criteria set "
+            + hash
+            + ", which this exploration never registered (it registered: "
+            + (if List.isEmpty registered then
+                   "none"
+               else
+                   String.concat ", " registered)
+            + ")"
+
+/// Output criteria on a record: registering a set, recording what a set said, and reading the
+/// scorecard history back (D46). Gates before the fold, reads after it; nothing here is stored.
+[<RequireQualifiedAccess>]
+module Scoring =
+
+    /// The set currently judging new fits — the latest registration.
+    let current (e: Exploration) : CriteriaRegistration option = List.tryLast e.Criteria
+
+    /// The registration a hash names, if this exploration ever registered it.
+    let registration (hash: string) (e: Exploration) : CriteriaRegistration option =
+        e.Criteria |> List.tryFind (fun r -> r.Hash = hash)
+
+    /// Has the run started? Once a set is registered or any fit is recorded, a registration is
+    /// a change of rules rather than a pre-registration.
+    let runStarted (e: Exploration) : bool =
+        not (List.isEmpty e.Criteria) || not (List.isEmpty (Query.outcomes e))
+
+    let private build
+        (catalogueRefusals: CriterionRefusal list)
+        (e: Exploration)
+        (criteria: Criterion list)
+        (reason: string)
+        (registeredBy: string)
+        (registeredAt: string)
+        : Result<ExplorationOp, ScoringRefusal> =
+        match Criteria.validate criteria @ catalogueRefusals with
+        | _ :: _ as refusals -> Error(InvalidCriteria refusals)
+        | [] ->
+            let hash = Criteria.hash criteria
+
+            if runStarted e && reason.Trim() = "" then
+                Error(UnreasonedChange hash)
+            else
+                Ok(
+                    Register
+                        { Registration =
+                            { Hash = hash
+                              Criteria = Criteria.canonicalOrder criteria
+                              Reason = reason
+                              RegisteredBy = registeredBy
+                              RegisteredAt = registeredAt } }
+                )
+
+    /// Build the registration op for a set: checked on its own terms, hashed, and refused when
+    /// it changes the rules of a started run without a reason.
+    let register
+        (e: Exploration)
+        (criteria: Criterion list)
+        (reason: string)
+        (registeredBy: string)
+        (registeredAt: string)
+        : Result<ExplorationOp, ScoringRefusal> =
+        build [] e criteria reason registeredBy registeredAt
+
+    /// `register`, with the set checked against a dialect's quantity catalogue as well.
+    let registerAgainst
+        (catalogue: QuantityDeclaration list)
+        (e: Exploration)
+        (criteria: Criterion list)
+        (reason: string)
+        (registeredBy: string)
+        (registeredAt: string)
+        : Result<ExplorationOp, ScoringRefusal> =
+        build (Criteria.checkAgainst catalogue criteria) e criteria reason registeredBy registeredAt
+
+    /// Build the op recording an output record on a state, refusing a scorecard whose set this
+    /// exploration never registered. Whether the state carries the fit the key names is the
+    /// fold's to check, and it does.
+    let score (e: Exploration) (state: StateId) (record: OutputRecord) : Result<ExplorationOp, ScoringRefusal> =
+        match record.Scorecard with
+        | Some card when (registration card.CriteriaHash e).IsNone ->
+            Error(UnregisteredCriteria(card.CriteriaHash, e.Criteria |> List.map (fun r -> r.Hash)))
+        | _ -> Ok(Score { StateId = state; Record = record })
+
+    /// Read a snapshot, judge it by the CURRENT registration, and build the op. With no set
+    /// registered the record carries the snapshot and no scorecard.
+    let judge
+        (baselines: Baselines)
+        (e: Exploration)
+        (state: StateId)
+        (key: CompositeKey)
+        (snapshot: OutputSnapshot)
+        (recordedAt: string)
+        : Result<ExplorationOp, ScoringRefusal> =
+        score
+            e
+            state
+            { Key = key
+              Snapshot = snapshot
+              Scorecard =
+                current e
+                |> Option.map (fun r -> Criteria.evaluate baselines r.Criteria snapshot)
+              RecordedAt = recordedAt }
+
+    /// The most recent output record a state carries on one vintage.
+    let outputOn (datasetVersion: string) (s: SpecState) : OutputRecord option =
+        s.Outputs
+        |> List.filter (fun o -> o.Key.DatasetVersion = datasetVersion)
+        |> List.tryLast
+
+    /// The hard criteria a state's most recent scorecard on one vintage records as failed.
+    /// Empty where it carries no scorecard there — no question asked is no criterion failed.
+    let hardFailuresOn (datasetVersion: string) (s: SpecState) : string list =
+        outputOn datasetVersion s
+        |> Option.bind (fun o -> o.Scorecard)
+        |> Option.map Criteria.hardFailures
+        |> Option.defaultValue []
+
+    /// The scorecard history: every scorecard in the record, with the state and fit it judged,
+    /// in exploration order. Each names the set that judged it by hash, and `registration`
+    /// resolves the hash to the set and the reason it was registered.
+    let scorecards (e: Exploration) : (StateId * CompositeKey * Scorecard) list =
+        Query.states e
+        |> List.collect (fun s ->
+            s.Outputs
+            |> List.choose (fun o -> o.Scorecard |> Option.map (fun c -> s.Id, o.Key, c)))
+
 /// The indistinguishability surface: which branches a record fails to tell apart, under a
 /// declared margin.
 ///
@@ -1092,7 +1266,7 @@ module Indistinguishability =
                 | None ->
                     let rows = stated |> List.map (fun (id, r) -> id, r |> Option.map fst)
 
-                    let within =
+                    let within: IndistinguishabilityMember list =
                         rows
                         |> List.choose (fun (id, reading) ->
                             reading
@@ -1107,6 +1281,16 @@ module Indistinguishability =
                                 else
                                     None))
 
+                    // The second filter (D46): within the margin AND passing the declared hard
+                    // criteria, judged by each branch's most recent scorecard on this vintage.
+                    let failuresOf (id: StateId) =
+                        Query.tryState id e
+                        |> Option.map (Scoring.hardFailuresOn datasetVersion)
+                        |> Option.defaultValue []
+
+                    let kept, removed =
+                        within |> List.partition (fun m -> List.isEmpty (failuresOf m.State))
+
                     Derived
                         { Reference = reference
                           Declaration = d
@@ -1119,10 +1303,18 @@ module Indistinguishability =
                             { State = reference
                               Reading = anchor
                               Distance = 0.0 }
-                            :: within
+                            :: kept
                           Unread =
                             rows
-                            |> List.choose (fun (id, reading) -> if reading.IsNone then Some id else None) }
+                            |> List.choose (fun (id, reading) -> if reading.IsNone then Some id else None)
+                          RemovedByCriteria =
+                            removed
+                            |> List.map (fun m ->
+                                { State = m.State
+                                  Reading = m.Reading
+                                  Distance = m.Distance
+                                  Criteria = failuresOf m.State })
+                          ReferenceFailures = failuresOf reference }
 
     /// The set read on the reference's most recent vintage for the declared metric.
     ///
@@ -1193,6 +1385,21 @@ module Indistinguishability =
                ""
            else
                ", with " + string (List.length s.Unread) + " alternative(s) unread on it")
+        + (if List.isEmpty s.RemovedByCriteria then
+               ""
+           else
+               "; "
+               + string (List.length s.RemovedByCriteria)
+               + " branch(es) within the margin were removed by declared hard criteria ("
+               + (s.RemovedByCriteria
+                  |> List.map (fun r -> "'" + r.State + "': " + String.concat ", " r.Criteria)
+                  |> String.concat "; ")
+               + ")")
+        + (if List.isEmpty s.ReferenceFailures then
+               ""
+           else
+               "; the reference itself fails the declared hard criteria "
+               + String.concat ", " s.ReferenceFailures)
         + " — what is indistinguishable, not what is better. Nothing here orders them."
 
     // ---- the forest roll-up --------------------------------------------------
@@ -1270,11 +1477,19 @@ module Indistinguishability =
                     stateId <> s.Reference
                     && scoped s.Declaration s.Reference e |> List.contains stateId
 
+                let removed (s: IndistinguishabilitySet) =
+                    s.RemovedByCriteria |> List.exists (fun r -> r.State = stateId)
+
                 { State = stateId
                   Label = label
                   IndistinguishableIn = where (fun s _ -> isMember s)
                   SeparatedIn =
-                    where (fun s e -> not (isMember s) && inScope s e && not (List.contains stateId s.Unread))
+                    where (fun s e ->
+                        not (isMember s)
+                        && inScope s e
+                        && not (List.contains stateId s.Unread)
+                        && not (removed s))
+                  RemovedByCriteriaIn = where (fun s _ -> removed s)
                   UnreadIn = where (fun s _ -> List.contains stateId s.Unread)
                   OutOfScopeIn =
                     where (fun s e ->

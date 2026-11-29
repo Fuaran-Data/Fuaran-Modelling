@@ -72,6 +72,7 @@ let corpusTests =
               Expect.isNonEmpty c.Gates "gate fixtures"
               Expect.isNonEmpty c.Packs "pack fixtures"
               Expect.isNonEmpty c.Invariants "invariant fixtures — this dialect declares an invariant"
+              Expect.isNonEmpty c.Outputs "output fixtures — this dialect reads outputs"
           }
 
           test "the invariants family is OPTIONAL, and its absence is not a failure" {
@@ -80,7 +81,8 @@ let corpusTests =
               // corpus, which is what such a document differs by.
               let older =
                   { committedCorpus () with
-                      Invariants = [] }
+                      Invariants = []
+                      Outputs = [] }
 
               let results = Conformance.run ReferenceDialect.dialect older
 
@@ -109,7 +111,8 @@ let corpusTests =
 
               let corpusWithoutInvariants =
                   { committedCorpus () with
-                      Invariants = [] }
+                      Invariants = []
+                      Outputs = [] }
 
               match Conformance.certify declining corpusWithoutInvariants with
               | Ok() -> ()
@@ -149,6 +152,7 @@ let corpusTests =
                   [ "gates"
                     "importer"
                     "invariants"
+                    "outputs"
                     "packs"
                     "projector"
                     "universal"
@@ -281,6 +285,29 @@ let goRedTests =
               |> expectFailure Codes.invariantUndeclared
           }
 
+          test "a snapshot reporting a quantity the catalogue does not declare is caught" {
+              Conformance.run (ReferenceDialect.mutant StrayQuantity) (committedCorpus ())
+              |> expectFailure Codes.outputUndeclared
+          }
+
+          test "a snapshot pin that moved is caught" {
+              let corpus = committedCorpus ()
+
+              let moved =
+                  { corpus with
+                      Outputs =
+                          corpus.Outputs
+                          |> List.map (fun c ->
+                              match c.Expect with
+                              | SnapshotBytes _ ->
+                                  { c with
+                                      Expect = SnapshotBytes """{"quantities":[]}""" }
+                              | ArtifactRefused -> c) }
+
+              Conformance.run ReferenceDialect.dialect moved
+              |> expectFailure Codes.outputDrift
+          }
+
           test "a corpus authored for another dialect is caught" {
               let foreign =
                   { committedCorpus () with
@@ -306,7 +333,8 @@ let goRedTests =
                     PermissivePacks
                     LenientProjector
                     StaleSeam
-                    SilentComparator ]
+                    SilentComparator
+                    StrayQuantity ]
 
               for m in exercised do
                   let results = Conformance.run (ReferenceDialect.mutant m) (committedCorpus ())

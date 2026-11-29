@@ -1140,3 +1140,91 @@ What this does not do: the model-execution specification carries no branch-state
 liveness, no assent record and no set membership, so a consumer reading a decision record over the
 wire cannot yet resolve a composite key to a branch. That belongs to the specification and its
 corpus, under their own rules, and is not moved here.
+
+## D46 — Output criteria are recorded beside the fit, pre-registered with the run, and respected by the set
+
+What a model says — its estimates, their spread, the shapes it reports, how far it moved — is as
+much a part of its quality as its statistics, and until now none of it reached the record. Five
+rulings bring it in without giving the manager an opinion about any quantity.
+
+**The snapshot is the dialect's, computed after the fit from the artifact.** An output snapshot is a
+list of `(name, scope, unit, value)`, the value a scalar, an interval, named buckets or a label — the
+shapes the Fact kernel gives a fact's value, mirrored by shape so a consumer can assert a snapshot as
+facts case for case, with no dependency on a fact library here. The execution backend fits and knows
+nothing of the domain, so it does not compute the snapshot; the dialect reads it off the fitted
+artifact through the seam's eighth obligation. That settles the plan's first open question for the
+dialect side. Re-reading a large artifact is the cost, and it is the dialect's to manage (a tiered
+snapshot, or one memoised by composite key); a provider that learned the domain would be the larger
+one, paid by every provider.
+
+**It is recorded beside the outcome, under the outcome's own key, by its own op.** `Score` joins an
+`OutputRecord` (the snapshot, an optional scorecard, when it was recorded) to a fit the state already
+carries, keyed by that fit's composite key; the fold refuses one for a fit the state does not carry
+and a second one for the same fit. `OutcomeSnapshot` is untouched, so the composite key, the
+execution mirror's outcome codec and the model-execution specification's corpus do not move. The
+specification's annotation family for snapshots and scorecards is data#14's.
+
+**A criterion is data, and evaluating a set is a pure function.** A criterion names a quantity and a
+scope, states a unit, and carries an expectation (`Sign`, `Band`, `Ordering` across scopes, `Shape`
+against a label the dialect declares, `Stability` against a live model, the previous vintage or a
+sibling set, `Concordance` with an evidence value and a tolerance), a force (`Hard`, `Soft` with a
+weight, `Report`), an opaque source and a strength (`Firm`, `Typical`, `Weak`). `Criteria.evaluate`
+is a function of the set, the snapshot and the baselines a `Stability` row compares against, which
+the caller supplies; an absent baseline leaves the row `Unevaluated`, never passing. Units are compared
+as canonical text and never converted, on D39 and D40: a quantity in another unit than the criterion
+states is `Unevaluated`, and a set naming a unit the dialect does not report the quantity in is
+refused before the run by the dialect's catalogue. A distribution is carried and never compared.
+
+**A verdict is graded, not binary, and nothing folds the card into one number.** Each row carries the
+signed margin to the expectation's boundary in the criterion's own unit (non-negative inside), and the
+verdict is its sign: `Sign` is strict, every other bound inclusive. That settles the plan's second open
+question for the graded side. The margin is left unnormalised on purpose: a normalising scale is a
+judgement only the criterion's author holds, and dominance (data#13) compares criterion by criterion,
+which needs no common scale. Scores stay beside statistics; a weighted sum is a consumer's to compute
+and to own.
+
+**Any criterion may be hard (M5), and every row shows its source and strength.** There is no strength
+rule at declaration. The honesty rests elsewhere: on pre-registration below, on the counts data#13
+adds, and on every scorecard row carrying the criterion's source and strength beside its verdict, so a
+reviewer reading a hard criterion's verdict can see whether it rests on a settled norm, an experiment
+or the modeller's own judgement. Only a `Fail` on a hard row is a hard failure; a hard criterion that
+could not be compared removes nothing, and its row says why.
+
+**Pre-registration is an op in the record, and the objective of a run is the exploration.** The plan
+speaks of hashing the criteria set "into the objective" at run start. In this library the run is an
+exploration, and its criteria are decision data that must replay with it (D7), so they are recorded
+there rather than on a policy `Objective`, which is process data shared across a forest and
+changeable without an op. `Register` carries the whole set, its hash (SHA-256, lowercase hex, over the
+canonical JSON of the set in id order — order-blind, and moved by any change to any criterion,
+including its force and source), a reason, who and when; the fold refuses a hash that is not the
+set's, and so does the decoder of a folded record. The first registration before any fit is the
+pre-registration. Once the run has started — a set registered or a fit recorded — a registration is a
+change of rules, and `Scoring.register` refuses one with no reason. Every scorecard carries the hash of
+the set that judged it, `Scoring.score` refuses one citing a set the record never registered, and
+`Scoring.scorecards` with `Scoring.registration` answer which set judged which branch and why it was
+registered. A registration concerns the run, not a branch, so it hangs off the cursor and claims no
+line, as a replay receipt does; the fold therefore asks nothing about registrations when it folds a
+scorecard, and a path replay along one line stays valid without them.
+
+**The set respects hard criteria.** Indistinguishability (D38) is now "within the declared margin on
+the declared metric AND passing the declared hard criteria", read off each branch's most recent
+scorecard on the vintage the set is read on. A branch within the margin that a hard criterion removed
+is named with the criteria that removed it (`RemovedByCriteria`), never dropped; the reference stays
+the anchor of its own set and its own failures are named beside it (`ReferenceFailures`); and the
+forest roll-up gives a removed branch its own list, so it never reads as one the evidence separated.
+
+**The obligation is the seam's eighth, and it is optional (seam 1.2).** On D28's pattern, as the
+seventh is: `IOutputProjection`, a separate interface carrying the quantity catalogue (each quantity's
+name, unit, admitted expectation kinds, shape labels and description) and the snapshot computation. A
+dialect written against 1.0 or 1.1 keeps compiling and conforming, and a host sees an empty catalogue
+for it, against which any criteria set is refused at registration. The reference dialect binds it
+trivially, over an artifact document of estimates, intervals and shape labels per term; its corpus
+gains an `outputs` family, omitted from a corpus that has none, and a `StrayQuantity` mutant goes red
+against it. The Compute dialect (D45) declines it at this change: what it would add is a catalogue of
+the fit's estimates and their intervals scoped by predictor, read off Compute's fit result, and that is
+a change to the dialect, not to the seam. Its corpus moves by its seam tag alone.
+
+Every addition to the wire is omitted when empty: a state with no output record, an exploration with
+no registration, a set nothing removed from and a recurrence row with no removals all keep the bytes
+they had, which the contract pack's byte pins assert, beside pins for a criteria set, its hash and a
+scorecard.

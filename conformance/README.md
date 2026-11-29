@@ -38,14 +38,15 @@ expectation that moved on its own.
 {
   "corpus": "dialect-conformance",
   "corpusVersion": 1,
-  "seamVersion": "1.1",
+  "seamVersion": "1.2",
   "dialect": "<dialect id>",
   "projector":  [ ... ],
   "importer":   [ ... ],
   "validator":  [ ... ],
   "gates":      [ ... ],
   "packs":      [ ... ],
-  "invariants": [ ... ]
+  "invariants": [ ... ],
+  "outputs":    [ ... ]
 }
 ```
 
@@ -172,6 +173,27 @@ untested there. A dialect that declines the obligation altogether — it does no
 `IInvariantComparators` — is reported with a *passing* check saying so, rather than by the family
 silently vanishing from the report.
 
+### `outputs` — output projection (OPTIONAL, seam 1.2)
+
+```json
+{ "name": "reads-an-artifact",
+  "artifact": "<an artifact document>",
+  "expect": { "$type": "snapshot", "bytes": "<the snapshot's canonical bytes>" } }
+```
+
+or `"expect": { "$type": "refused" }`. Each artifact is read through the dialect's own snapshot
+computation (`IOutputProjection.Snapshot`), and the snapshot is pinned as its canonical bytes, the
+same encoding the decision record stores it in. Beside the pin, every quantity the snapshot reports
+must be in the dialect's quantity catalogue, in the catalogue's unit, with any label among the shape
+labels the catalogue declares; and three readings of one artifact must agree. A refusal's text is not
+pinned.
+
+The catalogue itself is checked with no fixture at all: names distinct, each described, and shape
+labels declared exactly where a `shape` expectation applies. Like `invariants`, the family is
+**optional in both directions**, and a dialect that declines the obligation is reported with a
+passing check; a corpus carrying output fixtures for a dialect that declares no quantities fails
+`DIALECT-OUTPUT-UNDECLARED`.
+
 ### The escape: divergence declarations
 
 An invariant finding is not a veto. A `DivergenceDeclaration` — recorded as an ordinary op on the
@@ -215,6 +237,9 @@ can look up what broke without reading the harness.
 | `DIALECT-INVARIANT-DUPLICATE` / `-UNDESCRIBED` | declared invariants have distinct ids and are described |
 | `DIALECT-INVARIANT-UNDECLARED` | a fixture only names invariants the dialect declares |
 | `DIALECT-INVARIANT-DRIFT` / `-NONDETERMINISTIC` | the findings are pinned, and stable |
+| `DIALECT-OUTPUT-DUPLICATE` / `-UNDESCRIBED` / `-SHAPES` | the quantity catalogue: distinct names, described, shape labels where a shape applies |
+| `DIALECT-OUTPUT-UNDECLARED` | a snapshot reports only what the catalogue declares, and output fixtures only exist for a dialect that declares quantities |
+| `DIALECT-OUTPUT-DRIFT` / `-NONDETERMINISTIC` | the snapshot bytes, or the refusal, are what the fixture pins, and stable |
 
 ## Running it
 
@@ -245,7 +270,8 @@ So the reference dialect ships **mutations** of itself — a constant hash, a ha
 own payload, an importer that drops what it cannot model, a payload tagged as someone else's, a
 projector that does not repeat, a dialect that applies undeclared packs, a projector that renders a
 blocking-invalid spec, a dialect targeting a seam this build does not implement, and a comparator
-that declares an invariant and then never finds anything. Each breaks one obligation and must be
+that declares an invariant and then never finds anything, and a snapshot that reports a quantity its
+catalogue does not declare. Each breaks one obligation and must be
 caught by the code that names it:
 
 ```fsharp

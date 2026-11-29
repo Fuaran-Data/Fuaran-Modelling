@@ -8,8 +8,12 @@ namespace Fuaran.Modelling
 //  decision record. Model building is a branching exploratory search: from a
 //  state you fork, each branch is informative even when abandoned, you return
 //  to an earlier state and fork again, and a good idea found on one branch is
-//  re-landed on another. Those four moves, plus curation and outcome
-//  annotation, are the whole vocabulary.
+//  re-landed on another. Four moves (seed and fork, return, cherry-pick) carry the
+//  search itself; curate and annotate tend and label it. The rest are the
+//  record's governance: declare, assent, replay, propose and resolve cover
+//  declared intent, agreement, re-running a branch and settling a proposal;
+//  register pre-registers a set of output criteria, and score records an
+//  output snapshot and scorecard against a fit the state already carries.
 //
 //  It is closed on purpose. An exhaustive match over these cases is how a
 //  policy table, a wire codec and a projection all stay total.

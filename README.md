@@ -274,18 +274,22 @@ Session.ofJsonl hashFn text          // verified on the way in — a tampered id
 
 ## Seams
 
-**The dialect seam** (`Fuaran.Modelling.DialectSeam`). A dialect supplies six things, and may
-optionally supply a seventh: the typed spec
+**The dialect seam** (`Fuaran.Modelling.DialectSeam`, now at version 1.2). A dialect supplies six
+things, and may optionally supply two more: the typed spec
 tree for its model class, its validators, a projector that renders that tree to the payload crossing
 the execution wire, a parse-back importer with a residue report, its own gate vocabulary mapped onto
 the generic `(name, threshold, direction)` triple, and a pack schema. The manager sees only the
 rendered payload, and the `SpecPayload.Dialect` / `Format` tags are open registered strings — the
 manager enumerates no dialects, which is the whole point. The optional seventh is a set of
-cross-sibling invariant comparators (above), carried by a separate interface so that adding it broke
-no dialect written before it.
+cross-sibling invariant comparators (above), and the optional eighth, added at seam 1.2, is an
+output projection: a quantity catalogue plus a snapshot computed from the fitted artifact, which is
+what lets the manager record output criteria and scorecards (the `Register` and `Score` ops) without
+holding an opinion about any quantity. Each optional obligation is carried by a separate interface
+(`IOutputProjection` on the pattern D28 set for the seventh), so adding it broke no dialect written
+before it.
 
 The seam is a **public extension point**, so its contract is executable rather than described: the
-six obligations are one typed interface, the seam is versioned and skew is a typed refusal, and a
+required obligations are one typed interface, the seam is versioned and skew is a typed refusal, and a
 [conformance corpus](conformance/README.md) runs a dialect against fixtures that pin what it
 *produces*. Two laws carry most of the weight — a projector refuses **exactly** when validation
 blocks, and the spec hash is the declared minting rule applied to the payload bytes and nothing else

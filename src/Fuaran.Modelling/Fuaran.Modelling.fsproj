@@ -32,6 +32,10 @@
     <!-- Wire encodes the policy + execution-seam records too, so it follows both. -->
     <Compile Include="Wire.fs" />
     <Compile Include="Session.fs" />
+    <!-- The model specification document (D47) is a projection of a folded state, written
+         in this wire, and pinned by the contract pack, so it follows the codec and precedes
+         the pack. -->
+    <Compile Include="SpecificationDocument.fs" />
     <Compile Include="Contract.fs" />
   </ItemGroup>
   <ItemGroup>

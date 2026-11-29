@@ -33,6 +33,11 @@ open Fuaran.Modelling
 //    outputs     artifact -> snapshot: the canonical snapshot bytes, or a
 //                refusal (OPTIONAL, seam 1.2 — the same visible pass)
 //
+//  and one check run over the projector family's pinned payloads with no
+//  fixtures of its own: the model description (OPTIONAL, seam 1.3) — each
+//  payload described, deterministically, in a shape the manager would write;
+//  and, for a dialect that declines, the empty description.
+//
 //  Every fixture pins an OBSERVED value rather than describing an intention.
 //  A corpus of intentions passes against an implementation that does something
 //  else entirely, which is the failure this file exists to make impossible.
@@ -97,6 +102,12 @@ module Codes =
     let outputUndeclared = "DIALECT-OUTPUT-UNDECLARED"
     let outputDrift = "DIALECT-OUTPUT-DRIFT"
     let outputNondeterministic = "DIALECT-OUTPUT-NONDETERMINISTIC"
+
+    // ---- description (optional obligation, seam 1.3, D47) ----
+    let describeEmpty = "DIALECT-DESCRIBE-EMPTY"
+    let describeFailed = "DIALECT-DESCRIBE-FAILED"
+    let describeNondeterministic = "DIALECT-DESCRIBE-NONDETERMINISTIC"
+    let describeRefused = "DIALECT-DESCRIBE-REFUSED"
 
 /// A projector fixture: an authoring document, and the exact bytes and hash the dialect
 /// must produce from it.
@@ -602,45 +613,7 @@ module Conformance =
     /// this library) with indentation, because a corpus is read by dialect authors as often
     /// as it is parsed by a harness. Deterministic — re-rendering an unchanged corpus
     /// produces identical bytes, so a diff means a change.
-    let renderCorpus (c: DialectCorpus) : string =
-        let sb = System.Text.StringBuilder()
-
-        let rec go (indent: string) (v: JVal) =
-            match v with
-            | JObj [] -> sb.Append "{}" |> ignore
-            | JObj fields ->
-                let inner = indent + "  "
-                sb.Append "{\n" |> ignore
-
-                fields
-                |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
-                |> List.iteri (fun i (k, v) ->
-                    if i > 0 then
-                        sb.Append ",\n" |> ignore
-
-                    sb.Append(inner).Append('"').Append(Json.escape k).Append("\": ") |> ignore
-                    go inner v)
-
-                sb.Append('\n').Append(indent).Append('}') |> ignore
-            | JArr [] -> sb.Append "[]" |> ignore
-            | JArr items ->
-                let inner = indent + "  "
-                sb.Append "[\n" |> ignore
-
-                items
-                |> List.iteri (fun i v ->
-                    if i > 0 then
-                        sb.Append ",\n" |> ignore
-
-                    sb.Append inner |> ignore
-                    go inner v)
-
-                sb.Append('\n').Append(indent).Append(']') |> ignore
-            | scalar -> sb.Append(Canonical.write Rendering.CrossHost scalar) |> ignore
-
-        go "" (encodeCorpus c)
-        sb.Append '\n' |> ignore
-        sb.ToString()
+    let renderCorpus (c: DialectCorpus) : string = Wire.renderIndented (encodeCorpus c)
 
     // ---- the harness ---------------------------------------------------------
 
@@ -1478,6 +1451,82 @@ module Conformance =
 
                 [ drift; undeclared; determinism ]
 
+    // ---- description (the optional ninth obligation, D47) ----------------------
+
+    /// The description of every projector fixture's pinned payload. A dialect that declines the
+    /// obligation must describe the empty description — its document's dialect-owned members
+    /// empty rather than some other shape — and passes visibly. One that implements it must
+    /// describe every payload it projects, the same way three times, in a shape the manager's
+    /// write checks accept. No fixture pins a description: what it must SAY is the dialect's,
+    /// and what the manager requires of it is checked here.
+    let private describeChecks (d: IDialect<'Spec>) (cases: ProjectorCase list) : CheckResult list =
+        let family = "describe"
+
+        let payloadOf (c: ProjectorCase) : SpecPayload =
+            { Dialect = d.Identity.Id
+              Format = d.Identity.PayloadFormat
+              Body = c.Bytes
+              SpecHash = c.Hash }
+
+        match box d with
+        | :? IModelDescription ->
+            cases
+            |> List.collect (fun c ->
+                let payload = payloadOf c
+                let first = Seam.describe d payload
+
+                match first with
+                | Error reason ->
+                    [ fail
+                          family
+                          c.Name
+                          Codes.describeFailed
+                          ("the dialect could not describe a payload it projects: " + reason) ]
+                | Ok description ->
+                    let determinism =
+                        if [ 1..3 ] |> List.forall (fun _ -> Seam.describe d payload = first) then
+                            ok family c.Name Codes.describeNondeterministic "three descriptions agree"
+                        else
+                            fail
+                                family
+                                c.Name
+                                Codes.describeNondeterministic
+                                "repeated descriptions of one payload differ"
+
+                    let shape =
+                        match SpecificationDocument.checkDescription description with
+                        | [] ->
+                            ok family c.Name Codes.describeRefused "the manager's write checks accept the description"
+                        | refusals ->
+                            fail
+                                family
+                                c.Name
+                                Codes.describeRefused
+                                (refusals |> List.map DocumentRefusal.describe |> String.concat "; ")
+
+                    [ ok family c.Name Codes.describeFailed "the payload is described"
+                      determinism
+                      shape ])
+        | _ ->
+            let nonEmpty =
+                cases
+                |> List.filter (fun c -> Seam.describe d (payloadOf c) <> Ok ModelDescription.empty)
+                |> List.map (fun c -> c.Name)
+
+            if List.isEmpty nonEmpty then
+                [ ok
+                      family
+                      "*"
+                      Codes.describeEmpty
+                      "the dialect declines the model-description obligation (optional); its description is empty" ]
+            else
+                [ fail
+                      family
+                      "*"
+                      Codes.describeEmpty
+                      ("a declining dialect described a non-empty description for: "
+                       + String.concat ", " nonEmpty) ]
+
     // ---- the run -------------------------------------------------------------
 
     /// Run a dialect against a corpus, as a host implementing `host` would.
@@ -1512,6 +1561,7 @@ module Conformance =
         @ (corpus.Invariants |> List.collect (runInvariantCase d))
         @ outputShape d
         @ (corpus.Outputs |> List.collect (runOutputCase d))
+        @ describeChecks d corpus.Projector
 
     /// Run against the seam version this build implements.
     let run (d: IDialect<'Spec>) (corpus: DialectCorpus) : CheckResult list = runWith SeamVersion.current d corpus

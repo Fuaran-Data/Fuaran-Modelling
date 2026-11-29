@@ -1228,3 +1228,85 @@ Every addition to the wire is omitted when empty: a state with no output record,
 no registration, a set nothing removed from and a recurrence row with no removals all keep the bytes
 they had, which the contract pack's byte pins assert, beside pins for a criteria set, its hash and a
 scorecard.
+
+## D47 — A model specification document records what a model needs, and its address is a fourth digest
+
+A spec state carries an opaque body and the hash that proves its identity (D1, D16). Neither says what
+the model depends on, so neither lets a second machine or a second person recreate it. The
+`modelSpecification` document is that record: a projection of one state in the decision record, in this
+library's own wire and corpus rather than in the model-execution specification's, whose execution wire
+deliberately carries nothing that describes a specification. Six rulings shape it.
+
+**The manager writes the envelope; the dialect supplies everything that needs vocabulary.** The manager
+writes the manifest (document version, dialect and dialect version, format, `specHash` and its minting
+rule, who wrote the document and when), the body as the state holds it, the criteria and the provenance
+(the exploration, the state, the fit's composite key and its artifact reference). What the body
+depends on can only be stated by the dialect that wrote it, through the seam's ninth obligation:
+`describe`, from a projected payload to a `ModelDescription` — the format version of that body, the
+evaluator range, named functions held outside the body, the host functions the body calls with their
+requirements, the sources it reads by role and the reference tables it includes. The obligation is
+optional and its own interface (`IModelDescription`), on D28's pattern, so it is minor on D14's test:
+the seam moves to 1.3 and every earlier dialect keeps compiling and conforming. A dialect that declines
+it describes the empty description; "declined" and "needs nothing" are one state to the manager, and
+the conformance harness checks that a declining dialect's description is empty and that an implementing
+one describes every payload it projects, deterministically, in a shape the manager's checks accept. It
+returns a `Result`, where the plan wrote a total function: a dialect that cannot read a body must not
+answer with an empty description, which would read as a body needing nothing. The reference dialect
+binds it trivially (its format version and nothing else), and the Compute dialect declines it at this
+change; its binding is a change to that dialect.
+
+**Data is never carried, except small reference tables under a cap (F2).** A source is declared by role,
+schema (columns, the dialect's type names, canonical unit text, D39), a vintage reference or a content
+address of its bytes with their format, and declared row and byte counts; its data is not in the
+document. A reference table — a small lookup a model cannot do without and another machine would not
+have — is included whole, with a content address the manager mints over its columns and rows (not its
+name, which is its role). The caps are 10,000 cells per table, counted as the cells its rows carry, and
+1 MiB (1,048,576 bytes) of canonical UTF-8 per document; a document over either is refused at write and
+never truncated. The caps are constants of this library, pinned by the corpus, and a parameter of
+`writeWith` only so the corpus can exercise both refusals without shipping a megabyte.
+
+**A host function is a requirement, never code (F3).** The document carries `(name, version,
+signature, exactness, vectorSetHash)` for each host function, the exactness class being the dialect's
+own word. The body's references are stated separately in the description and checked against the
+requirements: a reference with no requirement is refused by name. A recreating host that has not
+registered a requirement refuses it by name; that check is data#21's.
+
+**Named functions travel in the body where the dialect holds them there (F5).** The `functions` member
+exists for a dialect that holds a function library outside its bodies; for the Compute dialect it stays
+empty, because its named functions are carried as copies in each pipeline.
+
+**Two versions, and re-minting is a recorded act (F6).** `documentVersion` (`"1"`) versions this shape
+and moves on any change to a member's bytes; an additive member omitted when empty does not move it.
+`formatVersion` is the dialect's statement of the body's format, per body, so an old body is read by its
+dialect under the version it was written in. The minting identifier is named per format major, and
+re-minting a body under a newer format yields a new `specHash` and therefore a new composite key —
+recorded, never a silent re-key.
+
+**The document's identity is a fourth digest.** Its address is SHA-256 over the canonical bytes of the
+whole document, as `sha256:<lowercase hex>`. The model-execution specification names three digests and
+warns that conflating them is the most consequential error available; this is a fourth, and it is not
+any of them. It is not the `specHash` (what was fitted), not the composite key's hash (which fit), and
+not the artifact's content hash (what the fit produced). Two documents describing one specification with
+different sources, criteria or provenance are two documents with two addresses.
+
+The write refuses, each with a named finding and every finding at once: a state or a fit the record
+does not carry; a manifest that disagrees with the record (the dialect's id or format against the
+payload's tags, or the fit's spec hash against the state's); a source with no schema; a host reference
+with no requirement; a reference table over the cell cap or with a row of the wrong width; two entries
+in one member under one key; and a document over the byte cap. Through the seam, a payload in another
+dialect's tags is never handed to the dialect, and a dialect that cannot describe a body is a named
+refusal of its own. Every list is written in a canonical order, so a description given in another order
+writes the same bytes, and every empty member is an absent key, so a document for a dialect with nothing
+to declare keeps the bytes it would have had before the member existed. Existing records are untouched:
+nothing in the decision record's wire moves.
+
+**The criteria member is the set that judged the described fit (D46)**, as it was registered, with its
+hash and reason; a fit no set judged carries none. The scorecard itself is not carried: the document
+says what a model is and what it needs, and a verdict about it is the record's, not the document's.
+**Routines are not a member yet.** The registered routines of data#17 have not shipped, so there is no
+record for a routine's definition hash to disagree with; the `routines` member, its definitions in
+`describe` and that refusal arrive with them, omitted when empty, so this document's bytes do not move.
+
+The corpus is `conformance/specification-document.json`: one decision record and the writes against it
+— a minimal document, every member family, each omission, the canonical order, and every write refusal —
+run by `Contract.runDocumentCorpus` with a coverage gate over the member families and the refusal codes.

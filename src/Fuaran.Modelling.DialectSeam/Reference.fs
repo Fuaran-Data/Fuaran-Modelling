@@ -85,6 +85,11 @@ type Mutation =
     /// quantity, so a quantity outside the catalogue is one nothing can ever judge, and a
     /// snapshot carrying it says more than the dialect admits to saying.
     | StrayQuantity
+    /// The description names a host function the body calls and declares no requirement for it.
+    ///
+    /// The description-shaped defect: a document whose body calls a host function nobody is told
+    /// to register reads as a model that needs nothing, and is recreatable nowhere.
+    | UnrequiredHostReference
 
 /// The reference dialect: every seam obligation, minimally and honestly.
 [<RequireQualifiedAccess>]
@@ -717,15 +722,33 @@ module ReferenceDialect =
                                     | 0 -> System.String.CompareOrdinal(a.Scope, b.Scope)
                                     | c -> c) }
 
+    // ---- model description (the optional ninth obligation, D47) -------------
+
+    /// The version of this dialect's payload format, which every body it projects is in.
+    let formatVersion = "1"
+
+    /// The trivial binding: a reference-linear body reads no source by role, calls no host
+    /// function, holds no function outside itself and carries no table, so its description
+    /// states its format version and nothing else. A payload in another format is refused —
+    /// it is not a body this dialect wrote.
+    let describe (payload: SpecPayload) : Result<ModelDescription, string> =
+        if payload.Format <> payloadFormat then
+            Error("the payload is in '" + payload.Format + "', not '" + payloadFormat + "'")
+        else
+            Ok
+                { ModelDescription.empty with
+                    FormatVersion = Some formatVersion }
+
     // ---- the dialect ---------------------------------------------------------
 
-    /// One object implementing the required interface and both optional ones.
+    /// One object implementing the required interface and all three optional ones.
     ///
     /// A dialect that has nothing to say across siblings, or reads no outputs, simply omits the
     /// interface — that is what "optional" means here, and `Seam.invariants` and
     /// `Seam.quantities` return an empty list for it without a type test ever being visible to
     /// its author.
     let private buildWith
+        (describeFn: SpecPayload -> Result<ModelDescription, string>)
         (snapshotFn: string -> Result<OutputSnapshot, string>)
         (ident: DialectIdentity)
         (importFn: string -> Result<ImportOutcome<ReferenceSpec>, ImportFailure>)
@@ -750,10 +773,13 @@ module ReferenceDialect =
 
           interface IOutputProjection with
               member _.Quantities = quantities
-              member _.Snapshot artifact = snapshotFn artifact }
+              member _.Snapshot artifact = snapshotFn artifact
+
+          interface IModelDescription with
+              member _.Describe payload = describeFn payload }
 
     let private build ident importFn projectFn mintFn packFn invariantFns =
-        buildWith snapshot ident importFn projectFn mintFn packFn invariantFns
+        buildWith describe snapshot ident importFn projectFn mintFn packFn invariantFns
 
     /// The conforming reference dialect.
     let dialect: IDialect<ReferenceSpec> =
@@ -841,4 +867,14 @@ module ReferenceDialect =
                               Unit = None
                               Value = Scalar 0.0 } ] })
 
-            buildWith stray identity import project mint applyPack invariants
+            buildWith describe stray identity import project mint applyPack invariants
+        | UnrequiredHostReference ->
+            let unrequired (payload: SpecPayload) =
+                describe payload
+                |> Result.map (fun m ->
+                    { m with
+                        HostReferences =
+                            [ { Host = "undeclared-host"
+                                HostVersion = "1" } ] })
+
+            buildWith unrequired snapshot identity import project mint applyPack invariants

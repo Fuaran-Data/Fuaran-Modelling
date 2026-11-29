@@ -24,6 +24,36 @@ type LawResult =
       Passed: bool
       Detail: string }
 
+/// What one model specification document vector's write must produce (D47): the document's
+/// canonical bytes and its address, or the codes of the refusals it must be refused with.
+type DocumentExpectation =
+    | Writes of bytes: string * address: string
+    | Refuses of codes: string list
+
+/// One vector of the model specification document corpus.
+type DocumentVector =
+    {
+        Vector: string
+        /// The member families and omission rules this vector exercises — the coverage gate's
+        /// input.
+        Covers: string list
+        /// Caps other than the ruled ones, so an over-cap refusal is exercised without a
+        /// megabyte of fixture.
+        Caps: DocumentCaps option
+        Request: DocumentRequest
+        Expect: DocumentExpectation
+    }
+
+/// The model specification document corpus: one decision record, and the writes against it.
+type DocumentCorpus =
+    {
+        DocumentCorpusVersion: int
+        /// The caps as ruled, pinned so a change to either is a corpus diff.
+        RuledCaps: DocumentCaps
+        Record: Exploration
+        Vectors: DocumentVector list
+    }
+
 /// The executable contract of the manager substrate.
 [<RequireQualifiedAccess>]
 module Contract =
@@ -278,6 +308,438 @@ module Contract =
           MinSiblings = 1
           Unit = None }
 
+    // ---- the model specification document corpus (D47) ------------------------
+
+    /// The dialect the document fixtures are written for: the fixture payloads' tags, and the
+    /// registered minting rule.
+    let documentStamp: DialectStamp =
+        { DialectId = "reference"
+          DialectVersion = "1"
+          PayloadFormat = "json"
+          SpecHashAlgorithm = "canonical-json-sha256-v1" }
+
+    /// The decision record the document vectors write from: a root fitted, judged by a
+    /// pre-registered set, and a fork fitted and not judged.
+    let documentRecord: Exploration =
+        let forkKey =
+            { snapshot.Key with
+                SpecHash = "h2"
+                DatasetVersion = "v2" }
+
+        [ Seed
+              { StateId = "s1"
+                Label = "root"
+                Payload = payload "{\"x\":0}" "h1" }
+          Register { Registration = registration }
+          Annotate { StateId = "s1"; Snapshot = snapshot }
+          Score
+              { StateId = "s1"
+                Record = outputRecord }
+          Fork
+              { StateId = "s2"
+                From = "s1"
+                Label = "fork"
+                Payload = payload "{\"x\":1}" "h2" }
+          Annotate
+              { StateId = "s2"
+                Snapshot =
+                  { snapshot with
+                      Key = forkKey
+                      ArtifactRef = "" } } ]
+        |> List.fold
+            (fun e op ->
+                match Reducer.apply op e with
+                | Ok e -> e
+                | Error r -> failwith ("the document record's fixture does not fold: " + Rejection.describe r))
+            Exploration.empty
+
+    let private column (name: string) (columnType: string) (unit: UnitOfMeasure option) : SchemaColumn =
+        { ColumnName = name
+          ColumnType = columnType
+          Unit = unit }
+
+    let private regionMap: ReferenceTable =
+        { TableName = "region-map"
+          Columns = [ column "code" "text" None; column "weight" "number" None ]
+          TableRows = [ [ CellText "a"; CellNumber 0.25 ]; [ CellText "b"; CellNumber 0.75 ] ] }
+
+    let private primarySource: SourceDeclaration =
+        { Role = "primary"
+          Schema = [ column "period" "date" None; column "value" "number" (Some(unitOf "kg")) ]
+          Vintage = VintageRef "vintage-1"
+          DeclaredRows = Some 120L
+          DeclaredBytes = Some 4096L }
+
+    let private calendar: HostReference =
+        { Host = "calendar-offset"
+          HostVersion = "1" }
+
+    /// A description with an entry in every dialect-owned member: neutral names, a generic
+    /// lookup table, and one host function declared as a requirement.
+    let documentDescription: ModelDescription =
+        { FormatVersion = Some "1"
+          Evaluator =
+            [ { Package = "an-evaluator"
+                Range = ">=1.0 <2.0" } ]
+          Functions =
+            [ { Function = "scaled"
+                Version = "1"
+                Definition = "{\"scale\":2}" } ]
+          HostReferences = [ calendar ]
+          HostFunctions =
+            [ { Reference = calendar
+                Signature = "(date, int) -> date"
+                Exactness = "exact"
+                VectorSetHash = "sha256:" + String.replicate 64 "0" } ]
+          Sources =
+            [ primarySource
+              { Role = "lookup"
+                Schema = [ column "region" "text" None ]
+                Vintage = ContentAddressed("sha256:" + String.replicate 64 "1", "csv")
+                DeclaredRows = None
+                DeclaredBytes = None } ]
+          ReferenceTables = [ regionMap ] }
+
+    let private request (state: StateId) (fit: CompositeKey option) (description: ModelDescription) =
+        { DescribedState = state
+          Exploration = "x1"
+          Fit = fit
+          Stamp = documentStamp
+          Description = description
+          CreatedBy = "curator"
+          CreatedAt = "2026-01-01T00:00:00Z" }
+
+    /// The write vectors' claims, by hand: a name, what each covers, the request, and — for a
+    /// refusal — the codes it must be refused with. A write's bytes and address are filled in
+    /// from this build, because transcribing them by hand introduces errors that read as drift.
+    let private documentClaims: (string * string list * DocumentCaps option * DocumentRequest * string list option) list =
+        let fitOf (state: StateId) =
+            documentRecord.States.[state].Outcomes
+            |> List.tryHead
+            |> Option.map (fun o -> o.Key)
+
+        let reversed =
+            { documentDescription with
+                Sources = List.rev documentDescription.Sources
+                Evaluator = List.rev documentDescription.Evaluator }
+
+        let empty = ModelDescription.empty
+
+        [ "minimal", [ "manifest"; "body"; "provenance" ], None, request "s1" None empty, None
+          "fit-unjudged", [ "fit" ], None, request "s2" (fitOf "s2") empty, None
+          "fit-judged", [ "fit"; "artifactRef"; "criteria" ], None, request "s1" (fitOf "s1") empty, None
+          "every-member",
+          [ "formatVersion"
+            "evaluator"
+            "functions"
+            "hostFunctions"
+            "sources"
+            "referenceTables" ],
+          None,
+          request "s1" (fitOf "s1") documentDescription,
+          None
+          "canonical-order", [ "canonicalOrder" ], None, request "s1" (fitOf "s1") reversed, None
+          "refused/state-not-recorded", [], None, request "s9" None empty, Some [ "stateNotRecorded" ]
+          "refused/fit-not-recorded",
+          [],
+          None,
+          request "s1" (Some { snapshot.Key with Seed = "8" }) empty,
+          Some [ "fitNotRecorded" ]
+          "refused/manifest-disagrees",
+          [],
+          None,
+          { request "s1" None empty with
+              Stamp =
+                  { documentStamp with
+                      DialectId = "another-dialect" } },
+          Some [ "manifestDisagrees" ]
+          "refused/source-without-schema",
+          [],
+          None,
+          request
+              "s1"
+              None
+              { empty with
+                  Sources = [ { primarySource with Schema = [] } ] },
+          Some [ "sourceWithoutSchema" ]
+          "refused/host-reference-undeclared",
+          [],
+          None,
+          request
+              "s1"
+              None
+              { empty with
+                  HostReferences = [ calendar ] },
+          Some [ "hostReferenceUndeclared" ]
+          "refused/reference-table-over-cap",
+          [],
+          Some
+              { SpecificationDocument.caps with
+                  CellsPerTable = 3 },
+          request
+              "s1"
+              None
+              { empty with
+                  ReferenceTables = [ regionMap ] },
+          Some [ "referenceTableOverCap" ]
+          "refused/reference-table-ragged",
+          [],
+          None,
+          request
+              "s1"
+              None
+              { empty with
+                  ReferenceTables =
+                      [ { regionMap with
+                            TableRows = [ [ CellText "a" ] ] } ] },
+          Some [ "referenceTableRagged" ]
+          "refused/document-over-cap",
+          [],
+          Some
+              { SpecificationDocument.caps with
+                  BytesPerDocument = 256 },
+          request "s1" None empty,
+          Some [ "documentOverCap" ]
+          "refused/duplicate-entry",
+          [],
+          None,
+          request
+              "s1"
+              None
+              { empty with
+                  Sources = [ primarySource; primarySource ] },
+          Some [ "duplicateEntry" ]
+          "refused/every-finding-at-once",
+          [],
+          None,
+          request
+              "s1"
+              None
+              { empty with
+                  Sources = [ { primarySource with Schema = [] } ]
+                  HostReferences = [ calendar ] },
+          Some [ "hostReferenceUndeclared"; "sourceWithoutSchema" ] ]
+
+    /// The member families every corpus must exercise, and the refusal codes it must pin. The
+    /// one refusal the write never makes — `descriptionUnavailable`, which is the seam's, when a
+    /// dialect cannot describe a body — is pinned by the seam's own tests instead.
+    let documentFamilies =
+        [ "manifest"
+          "body"
+          "functions"
+          "hostFunctions"
+          "sources"
+          "referenceTables"
+          "criteria"
+          "provenance" ]
+
+    let documentRefusalCodes =
+        [ "stateNotRecorded"
+          "fitNotRecorded"
+          "manifestDisagrees"
+          "sourceWithoutSchema"
+          "hostReferenceUndeclared"
+          "referenceTableOverCap"
+          "referenceTableRagged"
+          "documentOverCap"
+          "duplicateEntry" ]
+
+    let private refusalCodes (rs: DocumentRefusal list) =
+        rs |> List.map DocumentRefusal.code |> List.distinct |> List.sort
+
+    /// The document corpus as this build writes it.
+    let documentCorpus () : DocumentCorpus =
+        let vectors =
+            documentClaims
+            |> List.map (fun (name, covers, caps, req, refused) ->
+                let limits = caps |> Option.defaultValue SpecificationDocument.caps
+
+                let expect =
+                    match refused, SpecificationDocument.writeWith limits documentRecord req with
+                    | Some codes, _ -> Refuses codes
+                    | None, Ok doc -> Writes(SpecificationDocument.render doc, SpecificationDocument.address doc)
+                    | None, Error rs ->
+                        failwithf
+                            "document vector '%s' is claimed to write and is refused: %s"
+                            name
+                            (rs |> List.map DocumentRefusal.describe |> String.concat "; ")
+
+                { Vector = name
+                  Covers = covers
+                  Caps = caps
+                  Request = req
+                  Expect = expect })
+
+        { DocumentCorpusVersion = 1
+          RuledCaps = SpecificationDocument.caps
+          Record = documentRecord
+          Vectors = vectors }
+
+    let private encodeDocumentVector (v: DocumentVector) : JVal =
+        JObj(
+            [ "name", JStr v.Vector ]
+            @ (match v.Covers with
+               | [] -> []
+               | xs -> [ "covers", JArr(xs |> List.map JStr) ])
+            @ (match v.Caps with
+               | Some c -> [ "caps", SpecificationDocument.encodeCaps c ]
+               | None -> [])
+            @ [ "request", SpecificationDocument.encodeRequest v.Request
+                "expect",
+                (match v.Expect with
+                 | Writes(bytes, address) -> Canonical.typed "document" [ "bytes", JStr bytes; "address", JStr address ]
+                 | Refuses codes -> Canonical.typed "refused" [ "refusals", JArr(codes |> List.map JStr) ]) ]
+        )
+
+    let private decodeDocumentVector (el: JVal) : Result<DocumentVector, string> =
+        Wire.res {
+            let! name = Wire.Decode.strField "name" el
+            let! covers = Wire.optListField "covers" Wire.Decode.asString el
+            let! caps = Wire.optField "caps" SpecificationDocument.decodeCaps el
+
+            let! req =
+                Wire.Decode.getProp "request" el
+                |> Result.bind SpecificationDocument.decodeRequest
+
+            let! expectEl = Wire.Decode.getProp "expect" el
+            let! tag = Wire.tagOf expectEl
+
+            let! expect =
+                match tag with
+                | "document" ->
+                    Wire.res {
+                        let! bytes = Wire.Decode.strField "bytes" expectEl
+                        let! address = Wire.Decode.strField "address" expectEl
+                        return Writes(bytes, address)
+                    }
+                | "refused" -> Wire.listField "refusals" Wire.Decode.asString expectEl |> Result.map Refuses
+                | other -> Wire.unknownTag "document expectation" other [ "document"; "refused" ]
+
+            return
+                { Vector = name
+                  Covers = covers
+                  Caps = caps
+                  Request = req
+                  Expect = expect }
+        }
+
+    let encodeDocumentCorpus (c: DocumentCorpus) : JVal =
+        JObj
+            [ "corpus", JStr "model-specification-document"
+              "corpusVersion", JInt c.DocumentCorpusVersion
+              "documentVersion", JStr SpecificationDocument.documentVersion
+              "caps", SpecificationDocument.encodeCaps c.RuledCaps
+              "record", Wire.encodeExploration c.Record
+              "vectors", JArr(c.Vectors |> List.map encodeDocumentVector) ]
+
+    let decodeDocumentCorpus (el: JVal) : Result<DocumentCorpus, string> =
+        Wire.res {
+            let! tag = Wire.Decode.strField "corpus" el
+
+            let! () =
+                if tag = "model-specification-document" then
+                    Ok()
+                else
+                    Error("not a model-specification-document corpus ('" + tag + "')")
+
+            let! version = Wire.Decode.getProp "corpusVersion" el |> Result.bind Wire.Decode.asInt
+            let! caps = Wire.Decode.getProp "caps" el |> Result.bind SpecificationDocument.decodeCaps
+            let! record = Wire.Decode.getProp "record" el |> Result.bind Wire.decodeExploration
+            let! vectors = Wire.listField "vectors" decodeDocumentVector el
+
+            return
+                { DocumentCorpusVersion = version
+                  RuledCaps = caps
+                  Record = record
+                  Vectors = vectors }
+        }
+
+    /// The corpus as it is stored, for a person reading the diff.
+    let renderDocumentCorpus (c: DocumentCorpus) : string =
+        Wire.renderIndented (encodeDocumentCorpus c)
+
+    let parseDocumentCorpus (json: string) : Result<DocumentCorpus, string> =
+        Json.parse json |> Result.bind decodeDocumentCorpus
+
+    /// Run a document corpus against this build's writer: every vector writes the pinned bytes
+    /// and address and reads back to the document it wrote, or is refused with exactly the
+    /// pinned codes; the corpus covers every member family and every write refusal; and the
+    /// caps it pins are the caps as ruled.
+    let runDocumentCorpus (c: DocumentCorpus) : LawResult list =
+        let result name passed detail =
+            { Law = "document/" + name
+              Passed = passed
+              Detail = detail }
+
+        let vectors =
+            c.Vectors
+            |> List.map (fun v ->
+                let limits = v.Caps |> Option.defaultValue SpecificationDocument.caps
+
+                match v.Expect, SpecificationDocument.writeWith limits c.Record v.Request with
+                | Writes(bytes, address), Ok doc ->
+                    let rendered = SpecificationDocument.render doc
+                    let back = SpecificationDocument.parse rendered
+
+                    if rendered <> bytes then
+                        result v.Vector false ("expected " + bytes + ", got " + rendered)
+                    elif SpecificationDocument.address doc <> address then
+                        result
+                            v.Vector
+                            false
+                            ("expected address " + address + ", got " + SpecificationDocument.address doc)
+                    elif back <> Ok doc then
+                        result v.Vector false (sprintf "the document does not read back: %A" back)
+                    else
+                        result v.Vector true "the pinned bytes and address, and it reads back"
+                | Writes _, Error rs ->
+                    result v.Vector false ("expected a document, refused: " + String.concat ", " (refusalCodes rs))
+                | Refuses codes, Error rs ->
+                    let got = refusalCodes rs
+
+                    if got = List.sort (List.distinct codes) then
+                        result v.Vector true ("refused: " + String.concat ", " got)
+                    else
+                        result
+                            v.Vector
+                            false
+                            ("expected " + String.concat ", " codes + "; refused: " + String.concat ", " got)
+                | Refuses codes, Ok doc ->
+                    result
+                        v.Vector
+                        false
+                        ("expected "
+                         + String.concat ", " codes
+                         + "; wrote "
+                         + SpecificationDocument.render doc))
+
+        let covered = c.Vectors |> List.collect (fun v -> v.Covers)
+
+        let refused =
+            c.Vectors
+            |> List.collect (fun v ->
+                match v.Expect with
+                | Refuses codes -> codes
+                | Writes _ -> [])
+
+        let missing what (required: string list) (have: string list) =
+            match required |> List.filter (fun r -> not (List.contains r have)) with
+            | [] -> result what true "every one is exercised"
+            | xs -> result what false ("not exercised: " + String.concat ", " xs)
+
+        vectors
+        @ [ missing "coverage/members" documentFamilies covered
+            missing "coverage/refusals" documentRefusalCodes refused
+            result
+                "caps"
+                (c.RuledCaps = SpecificationDocument.caps)
+                (sprintf
+                    "the corpus pins %d cells and %d bytes; this build rules %d and %d"
+                    c.RuledCaps.CellsPerTable
+                    c.RuledCaps.BytesPerDocument
+                    SpecificationDocument.caps.CellsPerTable
+                    SpecificationDocument.caps.BytesPerDocument) ]
+
     // ---- byte pins -----------------------------------------------------------
 
     /// Canonical bytes pinned as literals — the one check that catches a silent encoder
@@ -426,7 +888,26 @@ module Contract =
           "{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]}"
           // An output record judged by no set carries no `scorecard` key.
           Canonical.write Rendering.CrossHost (Wire.encodeOutputRecord { outputRecord with Scorecard = None }),
-          "{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}}" ]
+          "{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}}"
+          // The model specification document (D47). The description of a body that needs
+          // nothing is the empty object, so a dialect declining the obligation adds no byte; the
+          // minimal document carries the manifest, the body and the provenance and no other key;
+          // and its address, the fourth digest, is SHA-256 over exactly those bytes.
+          SpecificationDocument.renderDescription ModelDescription.empty, "{}"
+          (match SpecificationDocument.write documentRecord (request "s1" None ModelDescription.empty) with
+           | Ok doc -> SpecificationDocument.render doc
+           | Error rs -> rs |> List.map DocumentRefusal.code |> String.concat ", "),
+          "{\"body\":\"{\\\"x\\\":0}\",\"kind\":\"modelSpecification\",\"manifest\":{\"createdAt\":\"2026-01-01T00:00:00Z\",\"createdBy\":\"curator\",\"dialect\":\"reference\",\"dialectVersion\":\"1\",\"documentVersion\":\"1\",\"format\":\"json\",\"specHash\":\"h1\",\"specHashAlgorithm\":\"canonical-json-sha256-v1\"},\"provenance\":{\"explorationId\":\"x1\",\"stateId\":\"s1\"}}"
+          (match SpecificationDocument.write documentRecord (request "s1" None ModelDescription.empty) with
+           | Ok doc -> SpecificationDocument.address doc
+           | Error _ -> "refused"),
+          "sha256:f903c2c303cf8d6a1669f11fd66229b67d95cd0408c176919600ffb1047d4bd2"
+          // A source states its schema, its vintage and its declared sizes, and never its data.
+          Canonical.write Rendering.CrossHost (SpecificationDocument.encodeSource primarySource),
+          "{\"bytes\":4096,\"role\":\"primary\",\"rows\":120,\"schema\":[{\"name\":\"period\",\"type\":\"date\"},{\"name\":\"value\",\"type\":\"number\",\"unit\":\"kg\"}],\"vintage\":{\"$type\":\"vintageRef\",\"vintage\":\"vintage-1\"}}"
+          // An included table is addressed over its columns and rows.
+          SpecificationDocument.tableAddress regionMap,
+          "sha256:59f5a4a2d020eaa36d4d1eda6b22badc76ae6d5c7cf7ea750ebbc99404c24853" ]
 
     // ---- laws ----------------------------------------------------------------
 
@@ -1676,6 +2157,74 @@ module Contract =
                      removedByHard
                      keptUnderSoft)
 
+    /// The model specification document (D47): the corpus passes against this build; a
+    /// description given in another order writes the same bytes; the document's address is a
+    /// fourth digest, distinct from the spec hash, the composite key and the artifact reference
+    /// it names; and a description that needs nothing adds no key to the document at all.
+    let specificationDocumentLaw () : LawResult =
+        let corpus = documentCorpus ()
+        let failures = runDocumentCorpus corpus |> List.filter (fun r -> not r.Passed)
+
+        let written name =
+            corpus.Vectors
+            |> List.tryPick (fun v ->
+                match v.Expect with
+                | Writes(bytes, address) when v.Vector = name -> Some(bytes, address)
+                | _ -> None)
+
+        let orderBlind =
+            match written "every-member", written "canonical-order" with
+            | Some a, Some b -> a = b
+            | _ -> false
+
+        let fourthDigest =
+            match
+                SpecificationDocument.writeWith
+                    SpecificationDocument.caps
+                    documentRecord
+                    (request "s1" (Some snapshot.Key) ModelDescription.empty)
+            with
+            | Ok doc ->
+                let address = SpecificationDocument.address doc
+
+                address.StartsWith "sha256:"
+                && address <> doc.Manifest.SpecHash
+                && Some address <> doc.Provenance.ArtifactRef
+                && address
+                   <> Canonical.write Rendering.CrossHost (Wire.encodeCompositeKey snapshot.Key)
+            | Error _ -> false
+
+        let silentWhenEmpty =
+            match written "minimal" with
+            | Some(bytes, _) ->
+                [ "functions"
+                  "hostFunctions"
+                  "sources"
+                  "referenceTables"
+                  "criteria"
+                  "evaluator"
+                  "formatVersion"
+                  "fit" ]
+                |> List.forall (fun k -> not (bytes.Contains("\"" + k + "\"")))
+            | None -> false
+
+        let holds = List.isEmpty failures && orderBlind && fourthDigest && silentWhenEmpty
+
+        law
+            "specification-document"
+            holds
+            (if holds then
+                 sprintf
+                     "%d vectors pass; order-blind; a fourth digest; empty members absent"
+                     (List.length corpus.Vectors)
+             else
+                 sprintf
+                     "failures=%s orderBlind=%b fourthDigest=%b silentWhenEmpty=%b"
+                     (failures |> List.map (fun r -> r.Law + ": " + r.Detail) |> String.concat "; ")
+                     orderBlind
+                     fourthDigest
+                     silentWhenEmpty)
+
     let laws (hashFn: HashFn) : LawResult list =
         [ defaultDenyLaw ()
           refusalEnumeratesLaw ()
@@ -1694,7 +2243,8 @@ module Contract =
           indistinguishabilityVocabularyLaw ()
           gateUnitLaw ()
           seriesUnitLaw ()
-          outputCriteriaLaw () ]
+          outputCriteriaLaw ()
+          specificationDocumentLaw () ]
 
     /// The laws as a single verdict.
     let certify (hashFn: HashFn) : Result<unit, string> =

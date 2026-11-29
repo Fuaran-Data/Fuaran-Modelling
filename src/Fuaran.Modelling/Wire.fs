@@ -21,18 +21,18 @@ open Fuaran.Core
 [<RequireQualifiedAccess>]
 module Wire =
 
-    type private ResultBuilder() =
+    type internal ResultBuilder() =
         member _.Bind(m: Result<'a, 'e>, f: 'a -> Result<'b, 'e>) = Result.bind f m
         member _.Return(v: 'a) : Result<'a, 'e> = Ok v
         member _.ReturnFrom(m: Result<'a, 'e>) = m
 
-    let private res = ResultBuilder()
+    let internal res = ResultBuilder()
 
     /// The string-error readers this file is written against. Core 0.37.0 retired its own
     /// (`Decode.getProp`, `strField`, `asString` and the rest) for the typed `Decoder`; these
     /// are its migration table's one-line replacements, kept under the old names so that every
     /// call site reads exactly as it did and the error stays a string at this boundary.
-    module private Decode =
+    module internal Decode =
         let getProp (name: string) (el: JVal) : Result<JVal, string> =
             Decoder.describing (Decoder.field name Decoder.json) el
 
@@ -56,13 +56,13 @@ module Wire =
 
     // ---- small helpers -------------------------------------------------------
 
-    let private floatField (name: string) (el: JVal) : Result<float, string> =
+    let internal floatField (name: string) (el: JVal) : Result<float, string> =
         Decode.getProp name el |> Result.bind Decode.asFloat
 
     let private boolField (name: string) (el: JVal) : Result<bool, string> =
         Decode.getProp name el |> Result.bind Decode.asBool
 
-    let private listField (name: string) (d: JVal -> Result<'T, string>) (el: JVal) : Result<'T list, string> =
+    let internal listField (name: string) (d: JVal -> Result<'T, string>) (el: JVal) : Result<'T list, string> =
         Decode.getProp name el |> Result.bind (Decode.mapList d)
 
     /// An optional list field: absent key ⇒ empty.
@@ -71,19 +71,19 @@ module Wire =
     /// a record this wire already carries. Paired with `optListKey` below — emit nothing when
     /// there is nothing — it means a record written before the field existed still decodes,
     /// and a record with no entries still encodes to the bytes it always did.
-    let private optListField (name: string) (d: JVal -> Result<'T, string>) (el: JVal) : Result<'T list, string> =
+    let internal optListField (name: string) (d: JVal -> Result<'T, string>) (el: JVal) : Result<'T list, string> =
         match el with
         | JObj fields when not (fields |> List.exists (fun (k, _) -> k = name)) -> Ok []
         | _ -> listField name d el
 
     /// Add a list key only when it has entries — the counterpart to `optKey`.
-    let private optListKey (name: string) (encode: 'T -> JVal) (xs: 'T list) : (string * JVal) list =
+    let internal optListKey (name: string) (encode: 'T -> JVal) (xs: 'T list) : (string * JVal) list =
         match xs with
         | [] -> []
         | _ -> [ name, JArr(xs |> List.map encode) ]
 
     /// An optional field of any shape: absent key ⇒ `None`. Absence is not an error.
-    let private optField (name: string) (d: JVal -> Result<'T, string>) (el: JVal) : Result<'T option, string> =
+    let internal optField (name: string) (d: JVal -> Result<'T, string>) (el: JVal) : Result<'T option, string> =
         match el with
         | JObj fields ->
             match fields |> List.tryFind (fun (k, _) -> k = name) with
@@ -92,16 +92,17 @@ module Wire =
         | _ -> Error("expected object for '" + name + "'")
 
     /// An optional string field: absent key ⇒ `None`.
-    let private optStrField (name: string) (el: JVal) : Result<string option, string> = optField name Decode.asString el
+    let internal optStrField (name: string) (el: JVal) : Result<string option, string> =
+        optField name Decode.asString el
 
     /// Add a key only when the option is populated — the no-null discipline.
-    let private optKey (name: string) (v: string option) : (string * JVal) list =
+    let internal optKey (name: string) (v: string option) : (string * JVal) list =
         match v with
         | Some s -> [ name, JStr s ]
         | None -> []
 
     /// An optional unit field (D39): absent key ⇒ `None`; present, it must be canonical unit text.
-    let private optUnitField (name: string) (el: JVal) : Result<UnitOfMeasure option, string> =
+    let internal optUnitField (name: string) (el: JVal) : Result<UnitOfMeasure option, string> =
         optStrField name el
         |> Result.bind (function
             | None -> Ok None
@@ -109,14 +110,14 @@ module Wire =
 
     /// Add a unit key only when there is a unit — the no-null discipline, and the reason a gate
     /// or an outcome with no units encodes to the bytes it did before units existed.
-    let private optUnitKey (name: string) (u: UnitOfMeasure option) : (string * JVal) list =
+    let internal optUnitKey (name: string) (u: UnitOfMeasure option) : (string * JVal) list =
         optKey name (u |> Option.map Unit.render)
 
     /// The `$type` tag of a discriminated object.
-    let private tagOf (el: JVal) : Result<string, string> =
+    let internal tagOf (el: JVal) : Result<string, string> =
         Decode.getProp "$type" el |> Result.bind Decode.asString
 
-    let private unknownTag (what: string) (tag: string) (known: string list) : Result<'T, string> =
+    let internal unknownTag (what: string) (tag: string) (known: string list) : Result<'T, string> =
         Error(
             "unknown "
             + what
@@ -2437,3 +2438,48 @@ module Wire =
 
     let parseScorecard (json: string) : Result<Scorecard, string> =
         Json.parse json |> Result.bind decodeScorecard
+
+    // ---- an indented rendering, for corpora a person reads -----------------
+
+    /// The canonical value laid out for reading: members Ordinal-sorted as the canonical form
+    /// sorts them, two-space indentation, scalars in their canonical text, and a closing newline.
+    /// For a corpus file that is reviewed as a diff; never for bytes anything is hashed over.
+    let renderIndented (v: JVal) : string =
+        let sb = System.Text.StringBuilder()
+
+        let rec go (indent: string) (v: JVal) =
+            match v with
+            | JObj [] -> sb.Append "{}" |> ignore
+            | JObj fields ->
+                let inner = indent + "  "
+                sb.Append "{\n" |> ignore
+
+                fields
+                |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
+                |> List.iteri (fun i (k, v) ->
+                    if i > 0 then
+                        sb.Append ",\n" |> ignore
+
+                    sb.Append(inner).Append('"').Append(Json.escape k).Append("\": ") |> ignore
+                    go inner v)
+
+                sb.Append('\n').Append(indent).Append('}') |> ignore
+            | JArr [] -> sb.Append "[]" |> ignore
+            | JArr items ->
+                let inner = indent + "  "
+                sb.Append "[\n" |> ignore
+
+                items
+                |> List.iteri (fun i v ->
+                    if i > 0 then
+                        sb.Append ",\n" |> ignore
+
+                    sb.Append inner |> ignore
+                    go inner v)
+
+                sb.Append('\n').Append(indent).Append(']') |> ignore
+            | scalar -> sb.Append(Canonical.write Rendering.CrossHost scalar) |> ignore
+
+        go "" v
+        sb.Append '\n' |> ignore
+        sb.ToString()

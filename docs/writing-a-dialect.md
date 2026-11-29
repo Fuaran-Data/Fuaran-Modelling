@@ -353,6 +353,63 @@ declared, and reads each artifact three times. Omit the family if you declare no
 that carries one for a dialect that declares none fails `DIALECT-OUTPUT-UNDECLARED`, as does the
 `StrayQuantity` mutant, whose snapshot reports a quantity its catalogue does not.
 
+## Optional obligation — model description (seam 1.3)
+
+A body is opaque to the manager, so what it *depends on* can only be stated by the dialect that wrote
+it. A dialect that wants its models to carry a model specification document — a self-describing record
+another machine can recreate the model from — implements a third optional interface (D47):
+
+```fsharp
+type IModelDescription =
+    abstract Describe: payload: SpecPayload -> Result<ModelDescription, string>
+```
+
+`Describe` reads a payload your projector produced and says what it needs:
+
+| Member | What you state | What the manager does with it |
+|---|---|---|
+| `FormatVersion` | the version of this body's format | writes it into the manifest beside your identity |
+| `Evaluator` | the version range of the package(s) that evaluate the body | writes it into the manifest |
+| `Functions` | named functions you hold *outside* the body, in full | includes them |
+| `HostReferences` | every host function the body calls, `(name, version)` | checks each has a requirement; never writes them, since the body carries them |
+| `HostFunctions` | the requirement for each: signature, exactness class, vector-set hash | includes them — never code |
+| `Sources` | every source the body reads, by role: schema, a vintage reference or a content address with its format, declared rows and bytes | includes the declaration — never the data |
+| `ReferenceTables` | small tables the model cannot do without, whole | includes them under the cap and mints each one's content address |
+
+The manager writes the rest from the decision record: the manifest's dialect, format and spec hash
+from the state's payload, your identity's version and minting rule, the criteria set that judged the
+fit, and the provenance. `Seam.document` does both halves in one call:
+
+```fsharp
+Seam.document myDialect exploration "exploration-1" "s1" (Some fitKey) "curator" "2026-01-01T00:00:00Z"
+```
+
+**What is refused, by name.** A source with no schema; a host reference with no requirement; a
+reference table over 10,000 cells or with a row of the wrong width; two entries in one member under one
+key; a state or a fit the record does not carry; a payload whose dialect or format tags are not yours
+(it is never handed to you); a document over 1 MiB, which is refused rather than truncated; and a
+`Describe` that returns an error. Refuse a body you cannot read rather than describing it as empty:
+an empty description reads as a model that needs nothing.
+
+**A worked shape, kept generic.** A dialect whose bodies decompose a series into a trend and a set of
+seasonal components, scaled by a region weight from a small lookup and offset by a host-registered
+calendar function, would describe one source (`primary`, with a `period` column and a `value` column in
+its unit), one reference table (`region-map`, a few rows of code and weight), one host reference
+(`calendar-offset` 1) and its requirement, and its format version. Everything else in the model is in
+the body, where it already was.
+
+The reference dialect binds the obligation trivially: its bodies read no source, call no host
+function and hold nothing outside themselves, so it describes its format version and nothing else.
+
+**If your dialect predates seam 1.3**, nothing changes for it: it keeps compiling and conforming, and a
+host sees the empty description, so its documents carry the manifest, the body, the criteria and the
+provenance and no dialect-owned member. The conformance harness reports that with a passing
+`DIALECT-DESCRIBE-EMPTY`. A dialect that implements it is checked over every projector fixture's
+payload: described at all (`DIALECT-DESCRIBE-FAILED`), the same way three times
+(`DIALECT-DESCRIBE-NONDETERMINISTIC`), and in a shape the manager's checks accept
+(`DIALECT-DESCRIBE-REFUSED`, which the `UnrequiredHostReference` mutant goes red against). Add the
+interface and raise `TargetsSeam` to 1.3.
+
 ## Seam versioning
 
 ```fsharp
@@ -399,6 +456,7 @@ every refusal; the dialect restates none of them. Each obligation, read against 
 | Packs | `control` and `ridge`: an iteration budget or a penalty chosen elsewhere, folded in as literals. A ridge penalty for a family that takes none is a conflict. |
 | Invariants | declined. A dialect with nothing to say across siblings omits the interface. |
 | Output projection | declined at seam 1.2 (D46), and conforming. What it would add is a catalogue of the fit's estimates and their intervals, scoped by predictor, read off Compute's fit result — a change to the dialect, not to the seam. |
+| Model description | declined at seam 1.3 (D47), and conforming. What it would add is the pipeline's sources by role, its host references as requirements and its format version — again a change to the dialect, not to the seam. |
 
 Three things it shows that the reference dialect cannot.
 

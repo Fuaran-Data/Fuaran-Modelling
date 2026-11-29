@@ -271,7 +271,7 @@
       "source": "{\"response\":\"sales\",\"intercept\":false,\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2},\"bound\":{\"lower\":0,\"upper\":1}},{\"name\":\"trend\"}]}"
     }
   ],
-  "seamVersion": "1.2",
+  "seamVersion": "1.3",
   "validator": [
     {
       "findings": [],

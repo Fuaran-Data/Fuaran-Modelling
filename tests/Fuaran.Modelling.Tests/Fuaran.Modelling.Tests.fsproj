@@ -44,6 +44,7 @@
          specification corpus's loader, so it follows both. -->
     <Compile Include="ComputeCorpusFixtures.fs" />
     <Compile Include="ComputeDialectTests.fs" />
+    <Compile Include="SpecificationDocumentTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

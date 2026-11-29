@@ -1,0 +1,874 @@
+{
+  "caps": {
+    "bytesPerDocument": 1048576,
+    "cellsPerTable": 10000
+  },
+  "corpus": "model-specification-document",
+  "corpusVersion": 1,
+  "documentVersion": "1",
+  "record": {
+    "criteria": [
+      {
+        "criteria": [
+          {
+            "expectation": {
+              "$type": "sign",
+              "polarity": "positive"
+            },
+            "force": {
+              "$type": "hard"
+            },
+            "id": "c1",
+            "quantity": "estimate",
+            "source": "fixture-source",
+            "strength": "typical"
+          }
+        ],
+        "hash": "4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f",
+        "reason": "",
+        "registeredAt": "2026-01-01T00:00:00Z",
+        "registeredBy": "curator"
+      }
+    ],
+    "head": "s2",
+    "proposals": [],
+    "resolutions": [],
+    "root": "s1",
+    "states": [
+      {
+        "curations": [],
+        "id": "s1",
+        "label": "root",
+        "origin": {
+          "$type": "seeded"
+        },
+        "outcomes": [
+          {
+            "artifactRef": "ref:abcd1234",
+            "diagnostics": {
+              "convergence": 0.5,
+              "holdoutError": 0.25
+            },
+            "gates": [
+              {
+                "direction": "atLeast",
+                "name": "convergence",
+                "observed": 0.5,
+                "passed": true,
+                "threshold": 0.1
+              }
+            ],
+            "key": {
+              "datasetVersion": "v1",
+              "providerId": "reference",
+              "providerVersion": "1",
+              "seed": "7",
+              "specHash": "h1"
+            },
+            "recordedAt": "2026-01-01T00:00:00Z",
+            "submittedBy": "agent"
+          }
+        ],
+        "outputs": [
+          {
+            "key": {
+              "datasetVersion": "v1",
+              "providerId": "reference",
+              "providerVersion": "1",
+              "seed": "7",
+              "specHash": "h1"
+            },
+            "recordedAt": "2026-01-01T00:00:00Z",
+            "scorecard": {
+              "criteriaHash": "4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f",
+              "rows": [
+                {
+                  "criterionId": "c1",
+                  "force": {
+                    "$type": "hard"
+                  },
+                  "margin": 0.5,
+                  "source": "fixture-source",
+                  "strength": "typical",
+                  "value": {
+                    "$type": "scalar",
+                    "value": 0.5
+                  },
+                  "verdict": {
+                    "$type": "pass"
+                  }
+                }
+              ]
+            },
+            "snapshot": {
+              "quantities": [
+                {
+                  "name": "estimate",
+                  "value": {
+                    "$type": "scalar",
+                    "value": 0.5
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "payload": {
+          "body": "{\"x\":0}",
+          "dialect": "reference",
+          "format": "json",
+          "specHash": "h1"
+        }
+      },
+      {
+        "curations": [],
+        "id": "s2",
+        "label": "fork",
+        "origin": {
+          "$type": "forked",
+          "from": "s1"
+        },
+        "outcomes": [
+          {
+            "artifactRef": "",
+            "diagnostics": {
+              "convergence": 0.5,
+              "holdoutError": 0.25
+            },
+            "gates": [
+              {
+                "direction": "atLeast",
+                "name": "convergence",
+                "observed": 0.5,
+                "passed": true,
+                "threshold": 0.1
+              }
+            ],
+            "key": {
+              "datasetVersion": "v2",
+              "providerId": "reference",
+              "providerVersion": "1",
+              "seed": "7",
+              "specHash": "h2"
+            },
+            "recordedAt": "2026-01-01T00:00:00Z",
+            "submittedBy": "agent"
+          }
+        ],
+        "parent": "s1",
+        "payload": {
+          "body": "{\"x\":1}",
+          "dialect": "reference",
+          "format": "json",
+          "specHash": "h2"
+        }
+      }
+    ]
+  },
+  "vectors": [
+    {
+      "covers": [
+        "manifest",
+        "body",
+        "provenance"
+      ],
+      "expect": {
+        "$type": "document",
+        "address": "sha256:f903c2c303cf8d6a1669f11fd66229b67d95cd0408c176919600ffb1047d4bd2",
+        "bytes": "{\"body\":\"{\\\"x\\\":0}\",\"kind\":\"modelSpecification\",\"manifest\":{\"createdAt\":\"2026-01-01T00:00:00Z\",\"createdBy\":\"curator\",\"dialect\":\"reference\",\"dialectVersion\":\"1\",\"documentVersion\":\"1\",\"format\":\"json\",\"specHash\":\"h1\",\"specHashAlgorithm\":\"canonical-json-sha256-v1\"},\"provenance\":{\"explorationId\":\"x1\",\"stateId\":\"s1\"}}"
+      },
+      "name": "minimal",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {},
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "covers": [
+        "fit"
+      ],
+      "expect": {
+        "$type": "document",
+        "address": "sha256:58b2f94e7bce650bcba0f78b7fd08974af4ffb5a4e15aa2ccb4a0558d06427b0",
+        "bytes": "{\"body\":\"{\\\"x\\\":1}\",\"kind\":\"modelSpecification\",\"manifest\":{\"createdAt\":\"2026-01-01T00:00:00Z\",\"createdBy\":\"curator\",\"dialect\":\"reference\",\"dialectVersion\":\"1\",\"documentVersion\":\"1\",\"format\":\"json\",\"specHash\":\"h2\",\"specHashAlgorithm\":\"canonical-json-sha256-v1\"},\"provenance\":{\"explorationId\":\"x1\",\"fit\":{\"datasetVersion\":\"v2\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h2\"},\"stateId\":\"s2\"}}"
+      },
+      "name": "fit-unjudged",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {},
+        "explorationId": "x1",
+        "fit": {
+          "datasetVersion": "v2",
+          "providerId": "reference",
+          "providerVersion": "1",
+          "seed": "7",
+          "specHash": "h2"
+        },
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s2"
+      }
+    },
+    {
+      "covers": [
+        "fit",
+        "artifactRef",
+        "criteria"
+      ],
+      "expect": {
+        "$type": "document",
+        "address": "sha256:3b33c15dd08a0c8e4c466d43baf8b9cdc35305b924a6a92d5f84e1608324a08d",
+        "bytes": "{\"body\":\"{\\\"x\\\":0}\",\"criteria\":{\"criteria\":[{\"expectation\":{\"$type\":\"sign\",\"polarity\":\"positive\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c1\",\"quantity\":\"estimate\",\"source\":\"fixture-source\",\"strength\":\"typical\"}],\"hash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"reason\":\"\",\"registeredAt\":\"2026-01-01T00:00:00Z\",\"registeredBy\":\"curator\"},\"kind\":\"modelSpecification\",\"manifest\":{\"createdAt\":\"2026-01-01T00:00:00Z\",\"createdBy\":\"curator\",\"dialect\":\"reference\",\"dialectVersion\":\"1\",\"documentVersion\":\"1\",\"format\":\"json\",\"specHash\":\"h1\",\"specHashAlgorithm\":\"canonical-json-sha256-v1\"},\"provenance\":{\"artifactRef\":\"ref:abcd1234\",\"explorationId\":\"x1\",\"fit\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"stateId\":\"s1\"}}"
+      },
+      "name": "fit-judged",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {},
+        "explorationId": "x1",
+        "fit": {
+          "datasetVersion": "v1",
+          "providerId": "reference",
+          "providerVersion": "1",
+          "seed": "7",
+          "specHash": "h1"
+        },
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "covers": [
+        "formatVersion",
+        "evaluator",
+        "functions",
+        "hostFunctions",
+        "sources",
+        "referenceTables"
+      ],
+      "expect": {
+        "$type": "document",
+        "address": "sha256:2adf4a6388668b8c05e2601fc0b9a0e97bbaac876639b9260e3b93359111cc66",
+        "bytes": "{\"body\":\"{\\\"x\\\":0}\",\"criteria\":{\"criteria\":[{\"expectation\":{\"$type\":\"sign\",\"polarity\":\"positive\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c1\",\"quantity\":\"estimate\",\"source\":\"fixture-source\",\"strength\":\"typical\"}],\"hash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"reason\":\"\",\"registeredAt\":\"2026-01-01T00:00:00Z\",\"registeredBy\":\"curator\"},\"functions\":[{\"definition\":\"{\\\"scale\\\":2}\",\"name\":\"scaled\",\"version\":\"1\"}],\"hostFunctions\":[{\"exactness\":\"exact\",\"name\":\"calendar-offset\",\"signature\":\"(date, int) -> date\",\"vectorSetHash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"version\":\"1\"}],\"kind\":\"modelSpecification\",\"manifest\":{\"createdAt\":\"2026-01-01T00:00:00Z\",\"createdBy\":\"curator\",\"dialect\":\"reference\",\"dialectVersion\":\"1\",\"documentVersion\":\"1\",\"evaluator\":[{\"package\":\"an-evaluator\",\"range\":\">=1.0 <2.0\"}],\"format\":\"json\",\"formatVersion\":\"1\",\"specHash\":\"h1\",\"specHashAlgorithm\":\"canonical-json-sha256-v1\"},\"provenance\":{\"artifactRef\":\"ref:abcd1234\",\"explorationId\":\"x1\",\"fit\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"stateId\":\"s1\"},\"referenceTables\":[{\"columns\":[{\"name\":\"code\",\"type\":\"text\"},{\"name\":\"weight\",\"type\":\"number\"}],\"contentAddress\":\"sha256:59f5a4a2d020eaa36d4d1eda6b22badc76ae6d5c7cf7ea750ebbc99404c24853\",\"name\":\"region-map\",\"rows\":[[\"a\",0.25],[\"b\",0.75]]}],\"sources\":[{\"role\":\"lookup\",\"schema\":[{\"name\":\"region\",\"type\":\"text\"}],\"vintage\":{\"$type\":\"contentAddress\",\"address\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"format\":\"csv\"}},{\"bytes\":4096,\"role\":\"primary\",\"rows\":120,\"schema\":[{\"name\":\"period\",\"type\":\"date\"},{\"name\":\"value\",\"type\":\"number\",\"unit\":\"kg\"}],\"vintage\":{\"$type\":\"vintageRef\",\"vintage\":\"vintage-1\"}}]}"
+      },
+      "name": "every-member",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "evaluator": [
+            {
+              "package": "an-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "formatVersion": "1",
+          "functions": [
+            {
+              "definition": "{\"scale\":2}",
+              "name": "scaled",
+              "version": "1"
+            }
+          ],
+          "hostFunctions": [
+            {
+              "exactness": "exact",
+              "name": "calendar-offset",
+              "signature": "(date, int) -> date",
+              "vectorSetHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "version": "1"
+            }
+          ],
+          "hostReferences": [
+            {
+              "name": "calendar-offset",
+              "version": "1"
+            }
+          ],
+          "referenceTables": [
+            {
+              "columns": [
+                {
+                  "name": "code",
+                  "type": "text"
+                },
+                {
+                  "name": "weight",
+                  "type": "number"
+                }
+              ],
+              "name": "region-map",
+              "rows": [
+                [
+                  "a",
+                  0.25
+                ],
+                [
+                  "b",
+                  0.75
+                ]
+              ]
+            }
+          ],
+          "sources": [
+            {
+              "bytes": 4096,
+              "role": "primary",
+              "rows": 120,
+              "schema": [
+                {
+                  "name": "period",
+                  "type": "date"
+                },
+                {
+                  "name": "value",
+                  "type": "number",
+                  "unit": "kg"
+                }
+              ],
+              "vintage": {
+                "$type": "vintageRef",
+                "vintage": "vintage-1"
+              }
+            },
+            {
+              "role": "lookup",
+              "schema": [
+                {
+                  "name": "region",
+                  "type": "text"
+                }
+              ],
+              "vintage": {
+                "$type": "contentAddress",
+                "address": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "format": "csv"
+              }
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "fit": {
+          "datasetVersion": "v1",
+          "providerId": "reference",
+          "providerVersion": "1",
+          "seed": "7",
+          "specHash": "h1"
+        },
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "covers": [
+        "canonicalOrder"
+      ],
+      "expect": {
+        "$type": "document",
+        "address": "sha256:2adf4a6388668b8c05e2601fc0b9a0e97bbaac876639b9260e3b93359111cc66",
+        "bytes": "{\"body\":\"{\\\"x\\\":0}\",\"criteria\":{\"criteria\":[{\"expectation\":{\"$type\":\"sign\",\"polarity\":\"positive\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c1\",\"quantity\":\"estimate\",\"source\":\"fixture-source\",\"strength\":\"typical\"}],\"hash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"reason\":\"\",\"registeredAt\":\"2026-01-01T00:00:00Z\",\"registeredBy\":\"curator\"},\"functions\":[{\"definition\":\"{\\\"scale\\\":2}\",\"name\":\"scaled\",\"version\":\"1\"}],\"hostFunctions\":[{\"exactness\":\"exact\",\"name\":\"calendar-offset\",\"signature\":\"(date, int) -> date\",\"vectorSetHash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"version\":\"1\"}],\"kind\":\"modelSpecification\",\"manifest\":{\"createdAt\":\"2026-01-01T00:00:00Z\",\"createdBy\":\"curator\",\"dialect\":\"reference\",\"dialectVersion\":\"1\",\"documentVersion\":\"1\",\"evaluator\":[{\"package\":\"an-evaluator\",\"range\":\">=1.0 <2.0\"}],\"format\":\"json\",\"formatVersion\":\"1\",\"specHash\":\"h1\",\"specHashAlgorithm\":\"canonical-json-sha256-v1\"},\"provenance\":{\"artifactRef\":\"ref:abcd1234\",\"explorationId\":\"x1\",\"fit\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"stateId\":\"s1\"},\"referenceTables\":[{\"columns\":[{\"name\":\"code\",\"type\":\"text\"},{\"name\":\"weight\",\"type\":\"number\"}],\"contentAddress\":\"sha256:59f5a4a2d020eaa36d4d1eda6b22badc76ae6d5c7cf7ea750ebbc99404c24853\",\"name\":\"region-map\",\"rows\":[[\"a\",0.25],[\"b\",0.75]]}],\"sources\":[{\"role\":\"lookup\",\"schema\":[{\"name\":\"region\",\"type\":\"text\"}],\"vintage\":{\"$type\":\"contentAddress\",\"address\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"format\":\"csv\"}},{\"bytes\":4096,\"role\":\"primary\",\"rows\":120,\"schema\":[{\"name\":\"period\",\"type\":\"date\"},{\"name\":\"value\",\"type\":\"number\",\"unit\":\"kg\"}],\"vintage\":{\"$type\":\"vintageRef\",\"vintage\":\"vintage-1\"}}]}"
+      },
+      "name": "canonical-order",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "evaluator": [
+            {
+              "package": "an-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "formatVersion": "1",
+          "functions": [
+            {
+              "definition": "{\"scale\":2}",
+              "name": "scaled",
+              "version": "1"
+            }
+          ],
+          "hostFunctions": [
+            {
+              "exactness": "exact",
+              "name": "calendar-offset",
+              "signature": "(date, int) -> date",
+              "vectorSetHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "version": "1"
+            }
+          ],
+          "hostReferences": [
+            {
+              "name": "calendar-offset",
+              "version": "1"
+            }
+          ],
+          "referenceTables": [
+            {
+              "columns": [
+                {
+                  "name": "code",
+                  "type": "text"
+                },
+                {
+                  "name": "weight",
+                  "type": "number"
+                }
+              ],
+              "name": "region-map",
+              "rows": [
+                [
+                  "a",
+                  0.25
+                ],
+                [
+                  "b",
+                  0.75
+                ]
+              ]
+            }
+          ],
+          "sources": [
+            {
+              "role": "lookup",
+              "schema": [
+                {
+                  "name": "region",
+                  "type": "text"
+                }
+              ],
+              "vintage": {
+                "$type": "contentAddress",
+                "address": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "format": "csv"
+              }
+            },
+            {
+              "bytes": 4096,
+              "role": "primary",
+              "rows": 120,
+              "schema": [
+                {
+                  "name": "period",
+                  "type": "date"
+                },
+                {
+                  "name": "value",
+                  "type": "number",
+                  "unit": "kg"
+                }
+              ],
+              "vintage": {
+                "$type": "vintageRef",
+                "vintage": "vintage-1"
+              }
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "fit": {
+          "datasetVersion": "v1",
+          "providerId": "reference",
+          "providerVersion": "1",
+          "seed": "7",
+          "specHash": "h1"
+        },
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "stateNotRecorded"
+        ]
+      },
+      "name": "refused/state-not-recorded",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {},
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s9"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "fitNotRecorded"
+        ]
+      },
+      "name": "refused/fit-not-recorded",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {},
+        "explorationId": "x1",
+        "fit": {
+          "datasetVersion": "v1",
+          "providerId": "reference",
+          "providerVersion": "1",
+          "seed": "8",
+          "specHash": "h1"
+        },
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "manifestDisagrees"
+        ]
+      },
+      "name": "refused/manifest-disagrees",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {},
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "another-dialect",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "sourceWithoutSchema"
+        ]
+      },
+      "name": "refused/source-without-schema",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "sources": [
+            {
+              "bytes": 4096,
+              "role": "primary",
+              "rows": 120,
+              "schema": [],
+              "vintage": {
+                "$type": "vintageRef",
+                "vintage": "vintage-1"
+              }
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "hostReferenceUndeclared"
+        ]
+      },
+      "name": "refused/host-reference-undeclared",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "hostReferences": [
+            {
+              "name": "calendar-offset",
+              "version": "1"
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "caps": {
+        "bytesPerDocument": 1048576,
+        "cellsPerTable": 3
+      },
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "referenceTableOverCap"
+        ]
+      },
+      "name": "refused/reference-table-over-cap",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "referenceTables": [
+            {
+              "columns": [
+                {
+                  "name": "code",
+                  "type": "text"
+                },
+                {
+                  "name": "weight",
+                  "type": "number"
+                }
+              ],
+              "name": "region-map",
+              "rows": [
+                [
+                  "a",
+                  0.25
+                ],
+                [
+                  "b",
+                  0.75
+                ]
+              ]
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "referenceTableRagged"
+        ]
+      },
+      "name": "refused/reference-table-ragged",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "referenceTables": [
+            {
+              "columns": [
+                {
+                  "name": "code",
+                  "type": "text"
+                },
+                {
+                  "name": "weight",
+                  "type": "number"
+                }
+              ],
+              "name": "region-map",
+              "rows": [
+                [
+                  "a"
+                ]
+              ]
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "caps": {
+        "bytesPerDocument": 256,
+        "cellsPerTable": 10000
+      },
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "documentOverCap"
+        ]
+      },
+      "name": "refused/document-over-cap",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {},
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "duplicateEntry"
+        ]
+      },
+      "name": "refused/duplicate-entry",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "sources": [
+            {
+              "bytes": 4096,
+              "role": "primary",
+              "rows": 120,
+              "schema": [
+                {
+                  "name": "period",
+                  "type": "date"
+                },
+                {
+                  "name": "value",
+                  "type": "number",
+                  "unit": "kg"
+                }
+              ],
+              "vintage": {
+                "$type": "vintageRef",
+                "vintage": "vintage-1"
+              }
+            },
+            {
+              "bytes": 4096,
+              "role": "primary",
+              "rows": 120,
+              "schema": [
+                {
+                  "name": "period",
+                  "type": "date"
+                },
+                {
+                  "name": "value",
+                  "type": "number",
+                  "unit": "kg"
+                }
+              ],
+              "vintage": {
+                "$type": "vintageRef",
+                "vintage": "vintage-1"
+              }
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "hostReferenceUndeclared",
+          "sourceWithoutSchema"
+        ]
+      },
+      "name": "refused/every-finding-at-once",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "hostReferences": [
+            {
+              "name": "calendar-offset",
+              "version": "1"
+            }
+          ],
+          "sources": [
+            {
+              "bytes": 4096,
+              "role": "primary",
+              "rows": 120,
+              "schema": [],
+              "vintage": {
+                "$type": "vintageRef",
+                "vintage": "vintage-1"
+              }
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    }
+  ]
+}

@@ -153,6 +153,18 @@ is a separate optional interface (D28), so every 1.1 dialect — the Compute dia
 declines it — keeps compiling and conforming. Both corpora re-emit with the new tag, and the reference
 dialect's gains an `outputs` family.
 
+The same draft then carries the model specification document
+([D47](DECISIONS.md#d47--a-model-specification-document-records-what-a-model-needs-and-its-address-is-a-fourth-digest)).
+It adds types and functions and changes none: the document, its members and its refusals are new types
+in a new file, the contract pack gains a corpus and a law, and no record the decision record writes moves
+a byte. Two existing types do change shape: `ReferenceDialect`'s `Mutation` gains a case
+(`UnrequiredHostReference`), a closed union an exhaustive match outside this repository would have to be
+told about, and the conformance harness reports a new `describe` family. Both ride the draft on the
+reasoning above. The seam tag moves 1.2 → 1.3, a minor on D14's test: the ninth obligation, model
+description, is a separate optional interface (D28), so every earlier dialect — the Compute dialect
+included, which declines it — keeps compiling and conforming. Both dialect corpora re-emit with the new
+tag and nothing else, and the document's own corpus, `conformance/specification-document.json`, is new.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

@@ -8,12 +8,15 @@ open Expecto
 [<EntryPoint>]
 let main argv =
     match List.ofArray argv with
-    // Re-emit the dialect conformance corpora — the reference dialect's and the Compute
-    // dialect's. The committed files are the pins, and a test compares each against its
+    // Re-emit the conformance corpora — the reference dialect's, the Compute dialect's, and
+    // the model specification document's. The committed files are the pins, and a test compares each against its
     // emission byte for byte — so regenerating is a deliberate act whose result is reviewed
     // as a diff rather than an expectation that moved by itself.
     | [ "--emit-corpus" ] ->
-        for path in [ CorpusFixtures.emit (); ComputeCorpusFixtures.emit () ] do
+        for path in
+            [ CorpusFixtures.emit ()
+              ComputeCorpusFixtures.emit ()
+              SpecificationDocumentTests.emit () ] do
             printfn "corpus written: %s" path
 
         0

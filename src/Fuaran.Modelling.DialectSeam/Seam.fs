@@ -23,10 +23,11 @@ open Fuaran.Modelling
 //    5. default gate vocabulary, on the generic (name, threshold, direction) triple
 //    6. a pack schema        priors / calibration / hierarchy bundles
 //
-//  and may supply two more, each optional and each its own interface:
+//  and may supply three more, each optional and each its own interface:
 //
 //    7. invariant comparators  over sibling states                 (seam 1.1)
 //    8. output projection      a quantity catalogue and a snapshot (seam 1.2)
+//    9. model description      what a body needs, for its document (seam 1.3)
 //
 //  The seam is a PUBLIC extension point: dialects are written by people who did
 //  not write this library and cannot be asked to change it. So the contract is
@@ -59,6 +60,9 @@ module SeamVersion =
 
     /// The seam version this library implements.
     ///
+    /// 1.3 added the OPTIONAL model-description obligation (`IModelDescription`, D47), minor on
+    /// the same test and by the same construction as 1.1 and 1.2 before it.
+    ///
     /// 1.2 added the OPTIONAL output-projection obligation (`IOutputProjection`, D46), minor on
     /// the same test and by the same construction as 1.1 before it.
     ///
@@ -68,7 +72,7 @@ module SeamVersion =
     /// separate interface rather than by a member on `IDialect`. Adding a member there would
     /// have stopped every existing dialect compiling, which is a MAJOR change however small the
     /// member.
-    let current: SeamVersion = { Major = 1; Minor = 2 }
+    let current: SeamVersion = { Major = 1; Minor = 3 }
 
     let encode (v: SeamVersion) : string = string v.Major + "." + string v.Minor
 
@@ -402,6 +406,27 @@ type IOutputProjection =
     /// artifact could not be read.
     abstract Snapshot: artifact: string -> Result<OutputSnapshot, string>
 
+/// The OPTIONAL ninth obligation, added at seam 1.3: model description (D47).
+///
+/// A spec state's body is opaque to the manager, so what the body DEPENDS on — the version of
+/// its format, the evaluator that reads it, the named functions it holds outside itself, the host
+/// functions it calls, the sources it reads and the small tables it cannot do without — can only
+/// be stated by the dialect that wrote it. The manager writes the model specification document
+/// around that statement: the manifest, the provenance and the criteria from the decision record,
+/// and the checks it can make without reading the body.
+///
+/// Optional, and carried by a separate interface, on the pattern the seventh set (D28, D14's only
+/// test): a dialect written against an earlier minor does not implement it and keeps conforming.
+/// A host type-tests for it and gets the empty description where it is absent, so a declining
+/// dialect's document carries its dialect-owned members empty — omitted on the wire, never a
+/// different shape. Not generic in `'Spec`: it reads the projected payload, as the seventh does.
+type IModelDescription =
+
+    /// Describe a projected payload. Deterministic in the payload's bytes. A refusal says why
+    /// the body could not be read, rather than answering with an empty description that would
+    /// read as a body needing nothing.
+    abstract Describe: payload: SpecPayload -> Result<ModelDescription, string>
+
 /// Seam-level operations over any dialect.
 [<RequireQualifiedAccess>]
 module Seam =
@@ -505,3 +530,59 @@ module Seam =
     /// before registering the set against a run that uses this dialect.
     let checkCriteria (d: IDialect<'Spec>) (criteria: Criterion list) : CriterionRefusal list =
         Criteria.checkAgainst (quantities d) criteria
+
+    // ---- the optional model-description obligation (D47) -----------------------
+
+    /// What a dialect says a payload needs, refusing first on seam skew. The empty description
+    /// where the dialect does not implement the obligation, for the reason `invariants` does not
+    /// tell declining from declaring nothing.
+    let describe (d: IDialect<'Spec>) (payload: SpecPayload) : Result<ModelDescription, string> =
+        match check d with
+        | Error skew -> Error(SeamRefusal.describe skew)
+        | Ok() ->
+            match box d with
+            | :? IModelDescription as m -> m.Describe payload
+            | _ -> Ok ModelDescription.empty
+
+    /// The dialect's identity, as the document's manifest records it.
+    let stamp (d: IDialect<'Spec>) : DialectStamp =
+        { DialectId = d.Identity.Id
+          DialectVersion = d.Identity.Version
+          PayloadFormat = d.Identity.PayloadFormat
+          SpecHashAlgorithm = d.Identity.SpecHashAlgorithm }
+
+    /// Write the model specification document for one state through a dialect: the dialect
+    /// describes the state's payload, and the manager writes and checks the document
+    /// (`SpecificationDocument.write`).
+    ///
+    /// A payload this dialect did not write is never handed to it: the write is made with the
+    /// empty description, and refuses on the manifest naming what disagrees.
+    let document
+        (d: IDialect<'Spec>)
+        (e: Exploration)
+        (explorationId: string)
+        (state: StateId)
+        (fit: CompositeKey option)
+        (createdBy: string)
+        (createdAt: string)
+        : Result<SpecificationDocument, DocumentRefusal list> =
+        let request description =
+            { DescribedState = state
+              Exploration = explorationId
+              Fit = fit
+              Stamp = stamp d
+              Description = description
+              CreatedBy = createdBy
+              CreatedAt = createdAt }
+
+        match Map.tryFind state e.States with
+        | None -> Error [ StateNotRecorded state ]
+        | Some s when
+            s.Payload.Dialect <> d.Identity.Id
+            || s.Payload.Format <> d.Identity.PayloadFormat
+            ->
+            SpecificationDocument.write e (request ModelDescription.empty)
+        | Some s ->
+            match describe d s.Payload with
+            | Error reason -> Error [ DescriptionUnavailable reason ]
+            | Ok description -> SpecificationDocument.write e (request description)

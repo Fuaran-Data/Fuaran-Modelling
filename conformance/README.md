@@ -13,6 +13,7 @@ implementations agree or one of them is wrong.
 | Format | JSON, one document per dialect |
 | Naming | `<dialect-id>.json` |
 | Current | [`reference-linear.json`](reference-linear.json) — the reference dialect's corpus; [`compute-fit.json`](compute-fit.json) — the Compute dialect's (`Fuaran.Modelling.Compute`) |
+| Also here | [`specification-document.json`](specification-document.json) — the model specification document's corpus, which is the manager's rather than a dialect's ([below](#the-model-specification-document-corpus)) |
 | Harness | `Conformance.parseCorpus` → `Conformance.run` → `Conformance.certify` |
 
 ## Why the fixtures pin observed values
@@ -38,7 +39,7 @@ expectation that moved on its own.
 {
   "corpus": "dialect-conformance",
   "corpusVersion": 1,
-  "seamVersion": "1.2",
+  "seamVersion": "1.3",
   "dialect": "<dialect id>",
   "projector":  [ ... ],
   "importer":   [ ... ],
@@ -194,6 +195,15 @@ labels declared exactly where a `shape` expectation applies. Like `invariants`, 
 passing check; a corpus carrying output fixtures for a dialect that declares no quantities fails
 `DIALECT-OUTPUT-UNDECLARED`.
 
+### The model description (OPTIONAL, seam 1.3) — no family of its own
+
+The ninth obligation (`IModelDescription`, D47) has no fixtures: what a description must *say* is the
+dialect's, and what the manager requires of it is checked directly. The harness describes every
+projector fixture's pinned payload and checks that it is described, the same way three times, in a shape
+the manager's write checks accept. A dialect that declines the obligation is reported with a passing
+`DIALECT-DESCRIBE-EMPTY`: its description is the empty one, so its documents carry no dialect-owned
+member.
+
 ### The escape: divergence declarations
 
 An invariant finding is not a veto. A `DivergenceDeclaration` — recorded as an ordinary op on the
@@ -240,6 +250,9 @@ can look up what broke without reading the harness.
 | `DIALECT-OUTPUT-DUPLICATE` / `-UNDESCRIBED` / `-SHAPES` | the quantity catalogue: distinct names, described, shape labels where a shape applies |
 | `DIALECT-OUTPUT-UNDECLARED` | a snapshot reports only what the catalogue declares, and output fixtures only exist for a dialect that declares quantities |
 | `DIALECT-OUTPUT-DRIFT` / `-NONDETERMINISTIC` | the snapshot bytes, or the refusal, are what the fixture pins, and stable |
+| `DIALECT-DESCRIBE-EMPTY` | a dialect declining the model-description obligation describes the empty description |
+| `DIALECT-DESCRIBE-FAILED` / `-NONDETERMINISTIC` | a dialect implementing it describes every payload it projects, and stably |
+| `DIALECT-DESCRIBE-REFUSED` | the description is one the manager's write checks accept |
 
 ## Running it
 
@@ -300,3 +313,38 @@ deliberate act whose result is reviewed as a diff.
 The Compute dialect's corpus pins the dialect with nothing declared: no source schema and no minimum
 history. A declaration narrows what projects and adds a gate, and its tests run beside the corpus
 rather than in it, because a corpus pins one dialect's behaviour and a declared dialect is another.
+
+## The model specification document corpus
+
+[`specification-document.json`](specification-document.json) is the corpus of the
+`modelSpecification` document (D47), the manager's own wire rather than a dialect's, so it has its own
+shape:
+
+```json
+{
+  "corpus": "model-specification-document",
+  "corpusVersion": 1,
+  "documentVersion": "1",
+  "caps": { "bytesPerDocument": 1048576, "cellsPerTable": 10000 },
+  "record": { "<a decision record, in this library's wire>" },
+  "vectors": [
+    { "name": "minimal",
+      "covers": [ "manifest", "body", "provenance" ],
+      "request": { "state": "s1", "explorationId": "x1", "stamp": { }, "description": { },
+                   "createdBy": "curator", "createdAt": "<when>" },
+      "expect": { "$type": "document", "bytes": "<canonical bytes>", "address": "sha256:<hex>" } },
+    { "name": "refused/source-without-schema",
+      "caps": { "bytesPerDocument": 1048576, "cellsPerTable": 3 },
+      "request": { },
+      "expect": { "$type": "refused", "refusals": [ "sourceWithoutSchema" ] } }
+  ]
+}
+```
+
+Each vector writes the request against the record, under the caps as ruled or the vector's own, and
+must produce the pinned canonical bytes and address and read back to the document it wrote, or be
+refused with exactly the pinned refusal codes, compared as a set. The run requires a vector for every
+member family (`manifest`, `body`, `functions`, `hostFunctions`, `sources`, `referenceTables`,
+`criteria`, `provenance`) and every write refusal, and checks that the pinned caps are the caps as
+ruled. `Contract.parseDocumentCorpus` → `Contract.runDocumentCorpus` runs it; the
+`specification-document` contract law runs the corpus this build writes.

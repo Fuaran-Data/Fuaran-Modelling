@@ -149,7 +149,8 @@ let corpusTests =
 
               Expect.equal
                   families
-                  [ "gates"
+                  [ "describe"
+                    "gates"
                     "importer"
                     "invariants"
                     "outputs"
@@ -334,7 +335,8 @@ let goRedTests =
                     LenientProjector
                     StaleSeam
                     SilentComparator
-                    StrayQuantity ]
+                    StrayQuantity
+                    UnrequiredHostReference ]
 
               for m in exercised do
                   let results = Conformance.run (ReferenceDialect.mutant m) (committedCorpus ())

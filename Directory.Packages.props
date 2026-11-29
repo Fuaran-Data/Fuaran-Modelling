@@ -3,6 +3,7 @@
     <!-- One property for the Fuaran.Core.* family: the four packages below move as one version,
          and a pin that names it once cannot leave one of them behind. The version is a tagged,
          published release, so every package here restores from nuget.org and nowhere else. -->
+    <!-- cohort-lag(0.46.0): held at 0.41.0 by D45, which has the Core and Compute families resolve one Core: Fuaran.Compute 0.44.0 is built on Core 0.41.0 and no Compute release is built on Core 0.46.0 yet; moves with the Compute pin when one is -->
     <FuaranCoreVersion>0.41.0</FuaranCoreVersion>
     <!-- One property for the Fuaran.Compute.* family, the second producing repository this
          repository pins (D45). 0.44.0 is the published release carrying the `Fit` verb, and it

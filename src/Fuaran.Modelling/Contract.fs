@@ -2225,6 +2225,144 @@ module Contract =
                      fourthDigest
                      silentWhenEmpty)
 
+    // ---- the promotion law (D50) ----------------------------------------------
+
+    /// The promotion procedure: a rule with no band promotes nothing, a rule never promotes a
+    /// re-specification, a rollback restores the prior version's resolution and leaves every
+    /// earlier one standing, and the shadow diff is a function of the record.
+    let promotionLaw () : LawResult =
+        let line = { Name = "law"; Party = "owner" }
+        let spec = payload "{\"law\":1}" "h-law"
+
+        let fitOn (hash: string) (vintage: string) (value: float) =
+            { snapshot with
+                Key =
+                    { snapshot.Key with
+                        SpecHash = hash
+                        DatasetVersion = vintage }
+                Diagnostics = Map.ofList [ "m", value ]
+                Gates = [] }
+
+        let liveKey = (fitOn "h-law" "d1" 0.0).Key
+
+        let fold ops e =
+            match Reducer.applyAll ops e with
+            | Ok e -> Some e
+            | Error _ -> None
+
+        let rule bands =
+            { RuleId = "r"
+              Version = 1
+              DeclaredBy = "declarer"
+              Bands = bands }
+
+        let band =
+            { Metric = "m"
+              Unit = None
+              Prefer = PreferHigher
+              Comparator = BandComparator.NoWorseThanIncumbentBy 0.1 }
+
+        let base' =
+            fold
+                [ Seed
+                      { StateId = "a"
+                        Label = "a"
+                        Payload = spec }
+                  Annotate
+                      { StateId = "a"
+                        Snapshot = fitOn "h-law" "d1" 1.0 } ]
+                Exploration.empty
+            |> Option.bind (fun e ->
+                match Promotion.promoteByPerson line "a" "person" "first" "2026-01-01T00:00:00Z" e with
+                | Ok ops -> fold ops e
+                | Error _ -> None)
+
+        let withCandidate (p: SpecPayload) =
+            base'
+            |> Option.bind (fun e ->
+                fold
+                    [ Fork
+                          { StateId = "b"
+                            From = "a"
+                            Label = "b"
+                            Payload = p }
+                      Annotate
+                          { StateId = "b"
+                            Snapshot = fitOn p.SpecHash "d2" 1.0 } ]
+                    e)
+
+        let promote bands (p: SpecPayload) e =
+            Promotion.promoteByRule
+                line
+                (rule bands)
+                "b"
+                liveKey
+                (fitOn p.SpecHash "d2" 0.0).Key
+                "2026-02-01T00:00:00Z"
+                e
+
+        let declined refusal =
+            function
+            | Error(RuleDeclined j) -> List.contains refusal j.Refusals
+            | _ -> false
+
+        let noBandNothing =
+            withCandidate spec
+            |> Option.exists (fun e -> promote [] spec e |> declined (NoBands "r"))
+
+        let respec = payload "{\"law\":2}" "h-law-2"
+
+        let respecNeverByRule =
+            withCandidate respec
+            |> Option.exists (fun e -> promote [ band ] respec e |> declined NotARefit)
+
+        let rolledBack =
+            withCandidate spec
+            |> Option.bind (fun e ->
+                match promote [ band ] spec e with
+                | Ok ops -> fold ops e
+                | Error _ -> None)
+            |> Option.bind (fun e ->
+                match Promotion.rollback line "person" "back" "2026-03-01T00:00:00Z" e with
+                | Ok ops -> fold ops e
+                | Error _ -> None)
+
+        let rollbackRestores =
+            rolledBack
+            |> Option.exists (fun e ->
+                ModelLine.current line e = Some "a"
+                && ModelLine.resolveAt line "2026-02-15T00:00:00Z" e = Some "b"
+                && (ModelLine.history line e |> List.map (fun p -> p.Version)) = [ "a"; "b"; "a" ])
+
+        // The evidence a promotion stood on reads the same after the line has moved twice more.
+        let diffStable =
+            match withCandidate spec, rolledBack with
+            | Some before, Some after ->
+                let candidateKey = (fitOn "h-law" "d2" 0.0).Key
+
+                match
+                    Promotion.diff "a" liveKey "b" candidateKey before,
+                    Promotion.diff "a" liveKey "b" candidateKey after
+                with
+                | Ok x, Ok y -> ShadowDiff.render x = ShadowDiff.render y && x.Change = Refit
+                | _ -> false
+            | _ -> false
+
+        let holds = noBandNothing && respecNeverByRule && rollbackRestores && diffStable
+
+        law
+            "promotion"
+            holds
+            (if holds then
+                 "no band promotes nothing; a rule never promotes a re-specification; a rollback restores the prior version"
+             else
+                 sprintf
+                     "noBandNothing=%b respecNeverByRule=%b rollbackRestores=%b diffStable=%b"
+                     noBandNothing
+                     respecNeverByRule
+                     rollbackRestores
+                     diffStable)
+
     let laws (hashFn: HashFn) : LawResult list =
         [ defaultDenyLaw ()
           refusalEnumeratesLaw ()
@@ -2244,7 +2382,8 @@ module Contract =
           gateUnitLaw ()
           seriesUnitLaw ()
           outputCriteriaLaw ()
-          specificationDocumentLaw () ]
+          specificationDocumentLaw ()
+          promotionLaw () ]
 
     /// The laws as a single verdict.
     let certify (hashFn: HashFn) : Result<unit, string> =

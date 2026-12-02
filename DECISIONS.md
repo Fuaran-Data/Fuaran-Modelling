@@ -1400,3 +1400,70 @@ output classes unreachable from a record: a unit is always canonical text, every
 union, and the address is computed rather than stated.
 
 Nothing else moves: no corpus byte, no manifest pin, no existing type or signature.
+
+## D50 — Promotion is a fork, a shadow annotate, and a declare then assent, and a rollback is one more promotion
+
+Several consumers describe one act in their own words: a changed model is proposed, run in shadow beside
+the live one, promoted by a declared rule or by a person, and rolled back by promoting the version it
+replaced. A refresh loop that refits on new data is one; a person replacing one specification with another
+is another. `Promotion` is that procedure once, over the record, and every step is an op the vocabulary
+already has. Seven rulings shape it.
+
+**No new op kind.** A candidate is a `Fork` of the version the line resolves to now; the shadow run is an
+`Annotate` of the candidate's outcome; a promotion is a `Declare` and then an `Assent`; a rollback is a
+promotion. Each step therefore folds, persists, replays and is governed exactly as every other op is, and
+the closed vocabulary (and every exhaustive match over it) is unchanged.
+
+**The diff is derived, never stored.** The shadow run records the candidate's outcome and nothing else;
+the diff against the live version is a pure function of the two outcome snapshots, named by their
+composite keys, so `Promotion.diff` re-derives it from the record on any host and after any replay, to
+the byte. An `Annotate` carrying a diff would have been a second route for evidence (D30's argument) and
+a second copy of a fact the record already holds. The diff compares a metric only where both sides
+report it, finite, in one unit by canonical text (D39, D40); a metric in two units, a non-finite reading
+and a metric one side lacks are each named and none is compared. Its canonical JSON is hashed, and a
+rule's promotion cites that hash.
+
+**A band is a declared rule over the diff, never a threshold this library holds.** A `PromotionRule`
+names its id, its version and who declared it, and lists bands: a metric, the unit it is stated in, which
+way it improves, and a comparator — `at-least`, `at-most`, `improves-on-incumbent-by`,
+`no-worse-than-incumbent-by` and `within-fraction-of-incumbent`, the labels a refresh loop already declares
+its tolerances in, with the live version as the incumbent. Every band must hold. A rule with no band
+promotes nothing, a rule that names no declarer promotes nothing, and a band that cannot be read (a side
+lacks the metric, a reading is non-finite, a unit is not the band's) is unreadable, never held. The two
+absolute comparators are `ValueAtLeast` and `ValueAtMost` in the type, because `AtLeast` and `AtMost`
+already name a gate's direction here and a second pair would shadow them for every caller that opens the
+namespace. A floor that rejects a candidate outright is the consumer's: this procedure decides only
+whether a rule may promote, and a candidate it declines stays exactly where it is, for a person.
+
+**Only a refit is promoted by rule.** A refit is a candidate with the live version's dialect and spec
+hash: the data, the seed or the provider moved, the decision did not. Anything else is a
+re-specification, and a person promotes it, always. A rule also promotes only a fork of the version the
+line resolves to at the moment it is asked; a candidate forked from a version the line has since left is
+a person's to judge. A line's first version is a person's too, since there is nothing for a rule to
+compare it with.
+
+**A promotion is a declaration against the line and an endorsement by the line's party, at one
+instant.** The declaration names the reserved invariant `line:<name>`; the assent is an `Endorse` by the
+party class the consumer declares for the line, which is policy data, so who may move a line is answered
+by the default-deny table that answers every other "who may" (`Promotion.capabilities` is the grant, and
+`Promotion.submit` checks it, the party's declaration and the fold, all or none, before anything is
+appended). A rule signs the assent `rule:<id>@v<version>` and the declaration carries its declarer, so the
+record names the rule and the person it acts for; a person signs both. Two consequences are deliberate. A
+promotion's declaration appears wherever declarations are read, because it is one — a stated, signed
+departure of a branch from what the line was — and the reserved prefix tells it from a dialect's. And the
+endorsement counts toward consensus, because promoting a version is standing behind it.
+
+**The line is a read over the record.** `ModelLine.read` pairs each line declaration with the line
+party's endorsement of the same state at the same instant, orders the pairs by that instant (Ordinal, so
+instants are written in one form, ISO 8601 UTC; ties in exploration order), and gives each its prior and
+whether it was a refit. `history`, `current` and `resolveAt` follow from it. A new promotion must be
+strictly later than the line's latest, so the order is the record's and never a tie-break. A rule
+promotion that is not a refit of its prior is disregarded and named rather than honoured, so the rule
+holds of any record and not only of what this builder writes.
+
+**A rollback is one more promotion.** `Promotion.rollback` has a person promote the version the current
+one replaced. Nothing is removed: the history reads `v1, v2, v1`, every earlier as-of still resolves as
+it did, and rolling a rollback back is the same act again.
+
+The contract pack gains one law, `promotion`, and the procedure names no domain statistic, which a test
+over its source holds.

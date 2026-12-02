@@ -224,6 +224,38 @@ tell from a family that survived new data.
 **Curating the alternatives away does not shrink the set.** A killed branch is still a specification
 this evidence cannot distinguish, which is what retaining it was for.
 
+## Promotion — a model line moved by declared rules or by a person
+
+A consumer that keeps a model live — a refresh loop refitting on new data, a person replacing one
+specification with another — needs one answer to "which version is this line using, and since when,
+and who said so". `Promotion` gives it on the ops the record already has, and adds none
+([D50](DECISIONS.md#d50--promotion-is-a-fork-a-shadow-annotate-and-a-declare-then-assent-and-a-rollback-is-one-more-promotion)):
+
+- **Candidate** — `Promotion.propose`: a `Fork` of the version the line resolves to now.
+- **Shadow run** — `Promotion.shadow`: the candidate's outcome as an `Annotate`, and a `ShadowDiff`
+  against a named live outcome. The diff is a pure function of the two snapshots, so `Promotion.diff`
+  re-derives it from the record, byte for byte, on any host and after any replay.
+- **Promotion** — `Promotion.promoteByRule` or `Promotion.promoteByPerson`: a `Declare` against the
+  line's invariant and an endorsing `Assent` by the line's declared party, at one instant, naming the
+  rule (and whoever declared it) or the person.
+- **Rollback** — `Promotion.rollback`: a person promotes the version the current one replaced. Nothing
+  is removed; the rollback is one more promotion.
+
+**A band is a declared rule over the diff, never a threshold the library holds.** A `PromotionRule`
+lists bands — a metric, its unit, which way it improves, and a comparator (`at-least`, `at-most`,
+`improves-on-incumbent-by`, `no-worse-than-incumbent-by`, `within-fraction-of-incumbent`) — and every
+band must hold. A rule that declares no band promotes nothing, a rule nobody declared promotes nothing,
+a band whose metric is not read on both sides in its own unit is unreadable rather than held, and a
+**re-specification is never promoted by a rule**: only a refit, the same specification fitted on
+something new, is. The metrics are whatever the dialect put in its diagnostics; the procedure names
+none of them.
+
+**The line is a read over the record.** `ModelLine.history`, `ModelLine.current` and
+`ModelLine.resolveAt` answer from the folded exploration, and a rule promotion of a re-specification
+written into a record by hand is disregarded by the read and named (`ModelLine.read`), so the rule holds
+of the record and not only of the builder. `Promotion.submit` takes a whole step through the policy, all
+or none; `Promotion.capabilities` is the grant a subject needs to run it.
+
 ## Using it
 
 ```fsharp
@@ -364,7 +396,9 @@ correction surface names evidence rather than an act; consensus is derived and i
 an empty declaration; the tension surface finds both directions and finds nothing where the two axes
 agree; the assent surface names a position rather than a ranking; an undeclared margin derives no
 indistinguishability set where a declared one derives exactly the branches within it, and only ones
-that were genuine alternatives; and that surface names a relation rather than an order.
+that were genuine alternatives; that surface names a relation rather than an order; and a promotion
+rule with no band promotes nothing, never promotes a re-specification, and a rollback restores the prior
+version while every earlier resolution stands.
 
 A conformance suite that lives only in this repo's tests certifies this repo. Shipping it certifies
 anyone's.

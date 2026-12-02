@@ -29,6 +29,8 @@
     <Compile Include="CorpusFixtures.fs" />
     <!-- Follows CorpusFixtures only to reuse its repo-root walk for the persisted fixture. -->
     <Compile Include="FoldOrderTests.fs" />
+    <!-- Follows CorpusFixtures to reuse its repo-root walk for the source vocabulary check. -->
+    <Compile Include="PromotionTests.fs" />
     <Compile Include="DialectSeamTests.fs" />
     <Compile Include="ConformanceCorpusTests.fs" />
     <!-- The three-sibling story needs a real dialect behind it, so it follows the seam. -->

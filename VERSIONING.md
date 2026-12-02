@@ -186,6 +186,16 @@ existing type gained a case or a field, no signature moved, and no byte any writ
 execution corpus and its manifest pin are untouched: the projection reproduces the existing output
 vectors, it does not add to them. It rides the draft as an addition. The seam tag is unchanged at 1.3.
 
+The same draft then carries the promotion procedure
+([D50](DECISIONS.md#d50--promotion-is-a-fork-a-shadow-annotate-and-a-declare-then-assent-and-a-rollback-is-one-more-promotion)).
+It adds and changes nothing else: `Promotion`, `ModelLine`, `PromotionRule`, `ShadowDiff` and their records
+and refusals are new types in a new file, and the contract pack gains one law, `promotion`. No op kind was
+added, so `ExplorationOp`, `OpKind` and every exhaustive match over them are untouched; no existing type
+gained a case or a field, no signature moved, and no byte any writer writes changed, because every step of
+the procedure is an op the record already encodes. The surface guard reads the change as a contract that
+grew. It rides the draft as an addition. The seam tag is unchanged at 1.3: a band reads a dialect's
+diagnostics by the names the dialect chose, and nothing is asked of a dialect.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

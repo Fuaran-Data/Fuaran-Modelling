@@ -32,6 +32,9 @@
     <!-- Wire encodes the policy + execution-seam records too, so it follows both. -->
     <Compile Include="Wire.fs" />
     <Compile Include="Session.fs" />
+    <!-- The promotion procedure (D50) builds ops over the vintage axis's unit rule, reads
+         assent and policy, and submits through a session, so it follows all of them. -->
+    <Compile Include="Promotion.fs" />
     <!-- The model specification document (D47) is a projection of a folded state, written
          in this wire, and pinned by the contract pack, so it follows the codec and precedes
          the pack. -->

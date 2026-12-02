@@ -1357,3 +1357,46 @@ compared. A row does not yet name the quantity it read; that is a later late mem
 The bridge does not yet project an output record to these families; the mirror reads, writes and
 certifies them, and the projection is a change of its own. The manifest pin moves with the families, in
 the same commit, as `Conformance.pinnedManifestDigest` requires.
+
+## D49 — The bridge projects an output record onto the wire, addressed by the fit's wire key, and refuses what the wire cannot carry
+
+D48 gave the execution wire its two observer families and left the projection from the decision record
+as a change of its own. This is that change: `Bridge.toWireOutputSnapshot` and `Bridge.toWireScorecard`
+take one `OutputRecord` (D46) to an output snapshot (§5.8) and, where a set judged it, a scorecard
+(§5.9). Four rulings shape it.
+
+**The address is the fit's wire key, handed in, never rebuilt from the manager's.** The manager's
+composite key names a vintage as one string, `datasetId@version` (the bridge's own projection), and that
+drops the vintage's content reference. The wire's address is a hash over the whole key, content
+reference included (§4.3), so a key rebuilt from the manager's would address a different fit whenever
+the vintage was pinned, which is the ordinary case for a registered outcome. The projection therefore
+takes the wire composite key of the fit the record is about, the key that fit's outcome carries, and
+checks it against the record by reading it back through `toManagerKey`. A key that does not read back as
+the record's is refused (`OutputKeyDisagrees`, naming both), never used to re-address the record.
+
+**The record's content is carried as D48 states it, and nothing is reached.** A quantity's empty scope is
+the whole model and crosses as an omitted scope; a unit crosses as its canonical text; the four value
+shapes, the three forces, the three strengths and the three verdicts map case for case onto their
+namesakes; a source crosses as the opaque string the record holds, and so does `criteriaHash`, the
+record's bare hex. Quantities are sorted by name, then scope, the whole model first, and rows by
+criterion, so the value the projection returns is the value its bytes read back as. No verdict is
+recomputed and no row is dropped.
+
+**The card has no time of its own, so it carries the record's.** The record notes one `RecordedAt` for
+its snapshot and its scorecard, recorded in one act; both documents carry it. The corpus's
+`output-snapshot/snapshot` and `scorecard/scorecard` were written a second apart, so no one record
+projects to both: each is reproduced byte for byte from the record at its own vector's time, and that is
+what the tests assert, beside `output-snapshot/snapshot-empty`.
+
+**What the wire cannot carry is a typed refusal (`OutputProjectionRefusal`).** Three classes, each
+refusing the whole document: `OutputKeyDisagrees` above; `OutputNonFinite`, a NaN or infinite number
+anywhere in a value, a weight or a margin, named by where it stands, because no document may carry one
+(§3.1 rule 9) and the encoder would otherwise throw; and `OutputUncarriable`, which carries the reader's
+own `ReadRefusal` when the projected document breaks a rule of its family. The projection runs the
+family's validator from the codec rather than restating its rules, so an inverted interval, an empty
+distribution, a quantity twice in one scope, a criterion with two rows and a margin on an unevaluated
+row are each refused under the §7.9 class a reader would give them. The manager's types make the other
+output classes unreachable from a record: a unit is always canonical text, every vocabulary is a closed
+union, and the address is computed rather than stated.
+
+Nothing else moves: no corpus byte, no manifest pin, no existing type or signature.

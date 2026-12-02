@@ -107,6 +107,22 @@ type ReplayFailure =
     /// rejection is carried out whole rather than summarised.
     | ReplayReceiptRejected of Fuaran.Modelling.Rejection
 
+/// Why a manager output record does not cross to the wire as an output snapshot or a
+/// scorecard (D49). Each is refused whole: a record the wire cannot carry is never
+/// carried with the part it cannot hold dropped.
+type OutputProjectionRefusal =
+    /// The wire key named is not the key the record is about, read through `toManagerKey`.
+    /// The manager's key cannot address the document itself, because its dataset version
+    /// drops the vintage's content reference, which the wire's address covers (§4.3).
+    | OutputKeyDisagrees of wire: Fuaran.Modelling.CompositeKey * record: Fuaran.Modelling.CompositeKey
+    /// A number in the record is NaN or infinite, which no document may carry (§3.1 rule 9).
+    /// Names where it stands.
+    | OutputNonFinite of where: string
+    /// The projected document breaks a rule of its family, under the §7.9 class a reader
+    /// would refuse it with: an inverted interval, an empty distribution, a quantity twice in
+    /// one scope, a criterion with two rows, a margin on an unevaluated row.
+    | OutputUncarriable of ReadRefusal
+
 /// Mapping between the manager's records and the mirrored wire objects.
 [<RequireQualifiedAccess>]
 module Bridge =
@@ -270,6 +286,155 @@ module Bridge =
         | UnknownProvider(_, known) -> Fuaran.Modelling.UnknownProvider known
         | PolicyRefused rule -> Fuaran.Modelling.BackendPolicyRefused rule
         | other -> Fuaran.Modelling.BackendPolicyRefused("wire:" + Refusal.wireClass other)
+
+    // ---- manager -> wire: the output record (D49) ------------------------------
+
+    let private toWireQuantityValue (v: Fuaran.Modelling.QuantityValue) : QuantityValue =
+        match v with
+        | Fuaran.Modelling.Scalar x -> ValueScalar x
+        | Fuaran.Modelling.Interval(low, high) -> ValueInterval(low, high)
+        | Fuaran.Modelling.Distribution buckets -> ValueDistribution buckets
+        | Fuaran.Modelling.Categorical label -> ValueCategorical label
+
+    let private toWireQuantity (q: Fuaran.Modelling.Quantity) : Quantity =
+        { Name = q.Name
+          // The record's empty scope is the whole model, which the wire says by omission.
+          Scope = if q.Scope = "" then None else Some q.Scope
+          Unit = q.Unit |> Option.map Unit.render
+          Value = toWireQuantityValue q.Value }
+
+    let private toWireScoreRow (r: Fuaran.Modelling.ScoreRow) : ScoreRow =
+        { CriterionId = r.CriterionId
+          Force =
+            match r.Force with
+            | Fuaran.Modelling.Hard -> ForceHard
+            | Fuaran.Modelling.Soft weight -> ForceSoft weight
+            | Fuaran.Modelling.Report -> ForceReport
+          Source =
+            match r.Source with
+            | Fuaran.Modelling.SourceRef source -> source
+          Strength =
+            match r.Strength with
+            | Fuaran.Modelling.Firm -> StrengthFirm
+            | Fuaran.Modelling.Typical -> StrengthTypical
+            | Fuaran.Modelling.Weak -> StrengthWeak
+          Verdict =
+            match r.Verdict with
+            | Fuaran.Modelling.Pass -> VerdictPass
+            | Fuaran.Modelling.Fail -> VerdictFail
+            | Fuaran.Modelling.Unevaluated reason -> VerdictUnevaluated reason
+          Value = r.Value |> Option.map toWireQuantityValue
+          Margin = r.Margin }
+
+    /// Every real a value carries, each named by where it stands.
+    let private realsOf (owner: string) (v: QuantityValue) : (string * float) list =
+        match v with
+        | ValueScalar x -> [ owner, x ]
+        | ValueInterval(low, high) -> [ owner + " low", low; owner + " high", high ]
+        | ValueDistribution buckets -> [ for KeyValue(name, x) in buckets -> owner + " bucket '" + name + "'", x ]
+        | ValueCategorical _ -> []
+
+    let private finite (reals: (string * float) list) : Result<unit, OutputProjectionRefusal> =
+        match
+            reals
+            |> List.tryFind (fun (_, x) -> System.Double.IsNaN x || System.Double.IsInfinity x)
+        with
+        | Some(where, _) -> Error(OutputNonFinite where)
+        | None -> Ok()
+
+    /// The address a record's documents carry: the wire key's own hash, once the key is
+    /// shown to be the one the record is about.
+    let private addressOf
+        (key: CompositeKey)
+        (record: Fuaran.Modelling.OutputRecord)
+        : Result<string, OutputProjectionRefusal> =
+        let named = toManagerKey key
+
+        if named = record.Key then
+            Ok(Codec.compositeKeyHash key)
+        else
+            Error(OutputKeyDisagrees(named, record.Key))
+
+    let private carried (validate: 'T -> Result<unit, ReadRefusal>) (doc: 'T) : Result<'T, OutputProjectionRefusal> =
+        validate doc |> Result.map (fun () -> doc) |> Result.mapError OutputUncarriable
+
+    /// A manager output record's snapshot as the wire's output snapshot (§5.8), addressed by
+    /// `key`, the wire composite key of the fit the record is about — the key its outcome
+    /// carries. The manager's own key cannot stand in for it: its dataset version drops the
+    /// vintage's content reference, and a document addressed without it names another fit.
+    ///
+    /// Quantities are sorted as the wire orders them (name, then scope, the whole model
+    /// first), so the value read back from the bytes is this value. The record keeps the
+    /// dialect's order; the wire does not, and a quantity twice in one scope is refused.
+    let toWireOutputSnapshot
+        (key: CompositeKey)
+        (record: Fuaran.Modelling.OutputRecord)
+        : Result<OutputSnapshot, OutputProjectionRefusal> =
+        addressOf key record
+        |> Result.bind (fun hash ->
+            let quantities =
+                record.Snapshot.Quantities
+                |> List.map toWireQuantity
+                |> List.sortBy (fun q -> q.Name, q.Scope)
+
+            quantities
+            |> List.collect (fun q ->
+                realsOf
+                    ("quantity '"
+                     + q.Name
+                     + "'"
+                     + (q.Scope
+                        |> Option.map (fun s -> " in scope '" + s + "'")
+                        |> Option.defaultValue ""))
+                    q.Value)
+            |> finite
+            |> Result.bind (fun () ->
+                carried
+                    Codec.validateOutputSnapshot
+                    { CompositeKeyHash = hash
+                      CompositeKey = key
+                      Quantities = quantities
+                      RecordedAt = record.RecordedAt }))
+
+    /// A manager output record's scorecard as the wire's scorecard (§5.9), addressed as the
+    /// snapshot is; `None` where no set judged the record. The scorecard has no time of its
+    /// own in the record, so it carries the record's. `criteriaHash` is the record's bare
+    /// hex, carried as the opaque string it is on the wire. Rows are sorted by criterion,
+    /// and a criterion with two rows is refused.
+    let toWireScorecard
+        (key: CompositeKey)
+        (record: Fuaran.Modelling.OutputRecord)
+        : Result<Scorecard option, OutputProjectionRefusal> =
+        match record.Scorecard with
+        | None -> Ok None
+        | Some card ->
+            addressOf key record
+            |> Result.bind (fun hash ->
+                let rows =
+                    card.Rows |> List.map toWireScoreRow |> List.sortBy (fun r -> r.CriterionId)
+
+                rows
+                |> List.collect (fun r ->
+                    let owner = "criterion '" + r.CriterionId + "'"
+
+                    (match r.Force with
+                     | ForceSoft weight -> [ owner + " weight", weight ]
+                     | ForceHard
+                     | ForceReport -> [])
+                    @ (r.Value |> Option.map (realsOf (owner + " value")) |> Option.defaultValue [])
+                    @ (r.Margin
+                       |> Option.map (fun m -> [ owner + " margin", m ])
+                       |> Option.defaultValue []))
+                |> finite
+                |> Result.bind (fun () ->
+                    carried
+                        Codec.validateScorecard
+                        { CompositeKeyHash = hash
+                          CompositeKey = key
+                          CriteriaHash = card.CriteriaHash
+                          Rows = rows
+                          RecordedAt = record.RecordedAt })
+                |> Result.map Some)
 
     // ---- the narrow projection ----------------------------------------------
 

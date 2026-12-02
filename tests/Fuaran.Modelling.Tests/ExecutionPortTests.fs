@@ -1064,3 +1064,218 @@ let bridgeTests =
                       executorKeys
                       "the decision record and the execution record name the same fits, sharing no type"
           } ]
+
+// ---- the output record projected onto the wire (D49) -----------------------
+
+/// The wire key of a pinned fit: the content reference is part of its address, and the
+/// manager's one-string dataset version is not.
+let private pinnedKey: CompositeKey =
+    { SpecHash = (minted "{\"family\":\"linear\"}").SpecHash
+      Vintage = panel
+      Seed = 20260720L
+      ProviderId = "reference-linear"
+      ProviderVersion = "1.4.0" }
+
+let private managerUnit (text: string) : UnitOfMeasure =
+    match Fuaran.Modelling.UnitText.tryParse text with
+    | Ok u -> u
+    | Error e -> failwith e
+
+let private quantity name scope unit value : Fuaran.Modelling.Quantity =
+    { Name = name
+      Scope = scope
+      Unit = unit |> Option.map managerUnit
+      Value = value }
+
+let private row id verdict margin : Fuaran.Modelling.ScoreRow =
+    { CriterionId = id
+      Force = Fuaran.Modelling.Soft 0.5
+      Source = Fuaran.Modelling.SourceRef "modeller"
+      Strength = Fuaran.Modelling.Typical
+      Verdict = verdict
+      Value = Some(Fuaran.Modelling.Scalar 1.25)
+      Margin = margin }
+
+/// A record about `pinnedKey`'s fit, in the dialect's order rather than the wire's.
+let private outputRecord: Fuaran.Modelling.OutputRecord =
+    { Key = Bridge.toManagerKey pinnedKey
+      Snapshot =
+        { Quantities =
+            [ quantity "uplift" "promotion" (Some "c[GBP]") (Fuaran.Modelling.Interval(1.5, 4.25))
+              quantity "elasticity" "price" (Some "1") (Fuaran.Modelling.Scalar -0.42)
+              quantity "seasonality" "" None (Fuaran.Modelling.Categorical "weekly")
+              quantity "elasticity" "" (Some "1") (Fuaran.Modelling.Scalar 0.1)
+              quantity
+                  "forecast-error"
+                  ""
+                  (Some "kg")
+                  (Fuaran.Modelling.Distribution(Map.ofList [ "p10", -0.8; "p90", 0.9 ])) ] }
+      Scorecard =
+        Some
+            { CriteriaHash = "97932203695c7207b7d6b1848dc81bfc6178342fe6aeabaeac1d326947728a09"
+              Rows =
+                [ row "uplift-band" Fuaran.Modelling.Fail (Some -0.75)
+                  { row "intercept-band" (Fuaran.Modelling.Unevaluated "the units differ") None with
+                      Force = Fuaran.Modelling.Hard
+                      Strength = Fuaran.Modelling.Firm
+                      Value = None }
+                  { row "seasonality-shape" Fuaran.Modelling.Pass None with
+                      Force = Fuaran.Modelling.Report
+                      Strength = Fuaran.Modelling.Weak } ] }
+      RecordedAt = "2026-10-13T08:07:02+00:00" }
+
+let private snapshotOf record =
+    match Bridge.toWireOutputSnapshot pinnedKey record with
+    | Ok s -> s
+    | Error refusal -> failtestf "the snapshot was refused: %A" refusal
+
+let private scorecardOf record =
+    match Bridge.toWireScorecard pinnedKey record with
+    | Ok(Some c) -> c
+    | other -> failtestf "expected a scorecard, got %A" other
+
+let private uncarriable (expected: string) (result: Result<'T, OutputProjectionRefusal>) =
+    match result with
+    | Error(OutputUncarriable refusal) ->
+        Expect.equal refusal.RejectClass expected "refused under the reader's own class"
+    | other -> failtestf "expected %s, got %A" expected other
+
+let private withQuantities quantities =
+    { outputRecord with
+        Snapshot = { Quantities = quantities } }
+
+let private withRows rows =
+    { outputRecord with
+        Scorecard = outputRecord.Scorecard |> Option.map (fun c -> { c with Rows = rows }) }
+
+[<Tests>]
+let outputProjectionTests =
+    testList
+        "Execution / the output record projected onto the wire"
+        [ test "a snapshot projects, validates as its family and round-trips through the codec" {
+              let s = snapshotOf outputRecord
+
+              Expect.equal s.CompositeKeyHash (Codec.compositeKeyHash pinnedKey) "addressed by the fit's own key"
+              Expect.isOk (Codec.validateOutputSnapshot s) "it validates as an output snapshot"
+
+              Expect.equal
+                  (s.Quantities |> List.map (fun q -> q.Name, q.Scope))
+                  [ "elasticity", None
+                    "elasticity", Some "price"
+                    "forecast-error", None
+                    "seasonality", None
+                    "uplift", Some "promotion" ]
+                  "sorted by name, then scope, the whole model first"
+
+              Expect.equal
+                  (s.Quantities |> List.map (fun q -> q.Unit))
+                  [ Some "1"; Some "1"; Some "kg"; None; Some "c[GBP]" ]
+                  "each unit as its canonical text, an absent one omitted"
+
+              Expect.equal
+                  (Codec.read (Codec.render (OutputSnapshotDoc s)))
+                  (Ok(OutputSnapshotDoc s))
+                  "the bytes read back as the value projected"
+          }
+
+          test "a scorecard projects, validates as its family and round-trips through the codec" {
+              let c = scorecardOf outputRecord
+
+              Expect.equal c.CompositeKeyHash (Codec.compositeKeyHash pinnedKey) "addressed as the snapshot is"
+              Expect.equal c.CriteriaHash outputRecord.Scorecard.Value.CriteriaHash "the set's hash, carried opaque"
+              Expect.equal c.RecordedAt outputRecord.RecordedAt "the record's time, the card having none of its own"
+              Expect.isOk (Codec.validateScorecard c) "it validates as a scorecard"
+
+              Expect.equal
+                  (c.Rows |> List.map (fun r -> r.CriterionId))
+                  [ "intercept-band"; "seasonality-shape"; "uplift-band" ]
+                  "rows sorted by criterion"
+
+              let byId id =
+                  c.Rows |> List.find (fun r -> r.CriterionId = id)
+
+              Expect.equal (byId "uplift-band").Verdict VerdictFail "a verdict is carried, not reached"
+              Expect.equal (byId "uplift-band").Force (ForceSoft 0.5) "a soft force keeps its weight"
+              Expect.equal (byId "intercept-band").Strength StrengthFirm "and every row its strength"
+              Expect.equal (byId "seasonality-shape").Source "modeller" "and its source, opaque"
+
+              Expect.equal
+                  (Codec.read (Codec.render (ScorecardDoc c)))
+                  (Ok(ScorecardDoc c))
+                  "the bytes read back as the value projected"
+          }
+
+          test "a record no set judged projects no scorecard, and its snapshot still crosses" {
+              let unjudged = { outputRecord with Scorecard = None }
+              Expect.equal (Bridge.toWireScorecard pinnedKey unjudged) (Ok None) "no card, not an empty one"
+              Expect.isOk (Bridge.toWireOutputSnapshot pinnedKey unjudged) "the snapshot is its own fact"
+          }
+
+          test "an empty snapshot crosses as an empty list" {
+              Expect.isEmpty (snapshotOf (withQuantities [])).Quantities "reports nothing, which is not no snapshot"
+          }
+
+          test "a wire key that is not the record's fit is refused, never used to re-address it" {
+              let other = { pinnedKey with Seed = 1L }
+
+              match Bridge.toWireOutputSnapshot other outputRecord, Bridge.toWireScorecard other outputRecord with
+              | Error(OutputKeyDisagrees(wire, record)), Error(OutputKeyDisagrees _) ->
+                  Expect.equal record outputRecord.Key "names the record's key"
+                  Expect.equal wire (Bridge.toManagerKey other) "beside the one it was handed"
+              | s, c -> failtestf "expected two key refusals, got %A and %A" s c
+          }
+
+          test "a non-finite number is refused by where it stands, never written" {
+              match
+                  Bridge.toWireOutputSnapshot
+                      pinnedKey
+                      (withQuantities [ quantity "intercept" "" None (Fuaran.Modelling.Scalar nan) ])
+              with
+              | Error(OutputNonFinite where) -> Expect.stringContains where "intercept" "names the quantity"
+              | other -> failtestf "expected a non-finite refusal, got %A" other
+
+              match
+                  Bridge.toWireScorecard pinnedKey (withRows [ row "band" Fuaran.Modelling.Fail (Some infinity) ])
+              with
+              | Error(OutputNonFinite where) -> Expect.stringContains where "band" "names the criterion"
+              | other -> failtestf "expected a non-finite refusal, got %A" other
+          }
+
+          test "an inverted interval is refused under its reader's class" {
+              Bridge.toWireOutputSnapshot
+                  pinnedKey
+                  (withQuantities [ quantity "uplift" "" None (Fuaran.Modelling.Interval(4.0, 1.0)) ])
+              |> uncarriable RejectClass.snapshotIntervalInverted
+          }
+
+          test "an empty distribution is refused under its reader's class" {
+              Bridge.toWireOutputSnapshot
+                  pinnedKey
+                  (withQuantities [ quantity "error" "" None (Fuaran.Modelling.Distribution Map.empty) ])
+              |> uncarriable RejectClass.snapshotDistributionEmpty
+          }
+
+          test "a quantity twice in one scope is refused, never resolved" {
+              Bridge.toWireOutputSnapshot
+                  pinnedKey
+                  (withQuantities
+                      [ quantity "elasticity" "price" None (Fuaran.Modelling.Scalar 1.0)
+                        quantity "elasticity" "price" None (Fuaran.Modelling.Scalar 2.0) ])
+              |> uncarriable RejectClass.snapshotQuantityDuplicate
+          }
+
+          test "a criterion with two rows is refused" {
+              Bridge.toWireScorecard
+                  pinnedKey
+                  (withRows
+                      [ row "band" Fuaran.Modelling.Pass (Some 0.1)
+                        row "band" Fuaran.Modelling.Fail (Some -0.1) ])
+              |> uncarriable RejectClass.scorecardCriterionDuplicate
+          }
+
+          test "a margin on an unevaluated row is refused" {
+              Bridge.toWireScorecard
+                  pinnedKey
+                  (withRows [ row "band" (Fuaran.Modelling.Unevaluated "no baseline") (Some 0.1) ])
+              |> uncarriable RejectClass.scorecardUnevaluatedMargin
+          } ]

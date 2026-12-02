@@ -411,3 +411,156 @@ let goRedTests =
               for find, _ in probes do
                   Expect.stringContains corpus find ("the probe '" + find + "' must match something in the corpus")
           } ]
+
+// ---- the bridge reproduces the output vectors (D49) ------------------------
+
+let private vectorText (id: string) =
+    SpecCorpus.load ((SpecCorpus.manifest ()).Vectors |> List.find (fun v -> v.Id = id))
+
+/// The wire key of the fit the output vectors are about, read off that fit's own outcome
+/// vector — the key a projection is handed, because the manager's key drops the vintage's
+/// content reference the address covers.
+let private outcomeKey () =
+    match Codec.read (vectorText "fit-outcome/outcome-units") with
+    | Ok(FitOutcomeDoc o) -> o.CompositeKey
+    | other -> failtestf "fit-outcome/outcome-units is not an outcome: %A" other
+
+let private managerUnit (text: string) =
+    match Fuaran.Modelling.UnitText.tryParse text with
+    | Ok u -> Some u
+    | Error e -> failwith e
+
+let private quantity name scope unit value : Fuaran.Modelling.Quantity =
+    { Name = name
+      Scope = scope
+      Unit = unit |> Option.bind managerUnit
+      Value = value }
+
+/// The manager record behind `output-snapshot/snapshot` and `scorecard/scorecard`, its
+/// quantities and rows in an order the wire does not use. The record holds one time for
+/// its snapshot and its card; the two vectors were written a second apart, so each is
+/// reproduced from the record at its own time.
+let private vectorRecord (key: CompositeKey) (recordedAt: string) : Fuaran.Modelling.OutputRecord =
+    let row id force source strength verdict value margin : Fuaran.Modelling.ScoreRow =
+        { CriterionId = id
+          Force = force
+          Source = Fuaran.Modelling.SourceRef source
+          Strength = strength
+          Verdict = verdict
+          Value = Some value
+          Margin = margin }
+
+    { Key = Bridge.toManagerKey key
+      Snapshot =
+        { Quantities =
+            [ quantity "uplift" "promotion" (Some "c[GBP]") (Fuaran.Modelling.Interval(1.5, 4.25))
+              quantity "seasonality" "" None (Fuaran.Modelling.Categorical "weekly")
+              quantity "intercept" "" (Some "kg") (Fuaran.Modelling.Scalar 12.5)
+              quantity "elasticity" "promotion" (Some "1") (Fuaran.Modelling.Scalar 0.18)
+              quantity
+                  "forecast-error"
+                  ""
+                  (Some "kg")
+                  (Fuaran.Modelling.Distribution(Map.ofList [ "p10", -0.8; "p50", 0.05; "p90", 0.9 ]))
+              quantity "elasticity" "price" (Some "1") (Fuaran.Modelling.Scalar -0.42) ] }
+      Scorecard =
+        Some
+            { CriteriaHash = "97932203695c7207b7d6b1848dc81bfc6178342fe6aeabaeac1d326947728a09"
+              Rows =
+                [ row
+                      "uplift-band"
+                      Fuaran.Modelling.Hard
+                      "experiment:2026-q2"
+                      Fuaran.Modelling.Typical
+                      Fuaran.Modelling.Fail
+                      (Fuaran.Modelling.Interval(1.5, 4.25))
+                      (Some -0.75)
+                  row
+                      "seasonality-shape"
+                      Fuaran.Modelling.Report
+                      "modeller"
+                      Fuaran.Modelling.Weak
+                      Fuaran.Modelling.Pass
+                      (Fuaran.Modelling.Categorical "weekly")
+                      None
+                  row
+                      "elasticity-promotion-band"
+                      (Fuaran.Modelling.Soft 0.5)
+                      "experiment:2026-q2"
+                      Fuaran.Modelling.Typical
+                      Fuaran.Modelling.Fail
+                      (Fuaran.Modelling.Scalar 0.18)
+                      (Some -0.03)
+                  row
+                      "elasticity-price-sign"
+                      Fuaran.Modelling.Hard
+                      "norm:price-response"
+                      Fuaran.Modelling.Firm
+                      Fuaran.Modelling.Pass
+                      (Fuaran.Modelling.Scalar -0.42)
+                      (Some 0.42) ] }
+      RecordedAt = recordedAt }
+
+[<Tests>]
+let bridgeVectorTests =
+    testList
+        "Execution / the bridge reproduces the output vectors"
+        [ test "the snapshot behind output-snapshot/snapshot projects to that vector's bytes" {
+              let key = outcomeKey ()
+
+              match Bridge.toWireOutputSnapshot key (vectorRecord key "2026-10-13T08:07:02+00:00") with
+              | Error refusal -> failtestf "refused: %A" refusal
+              | Ok s ->
+                  Expect.equal
+                      (Codec.render (OutputSnapshotDoc s))
+                      (vectorText "output-snapshot/snapshot")
+                      "byte for byte, the address the outcome carries"
+          }
+
+          test "the scorecard behind scorecard/scorecard projects to that vector's bytes" {
+              let key = outcomeKey ()
+
+              match Bridge.toWireScorecard key (vectorRecord key "2026-10-13T08:07:03+00:00") with
+              | Ok(Some c) ->
+                  Expect.equal
+                      (Codec.render (ScorecardDoc c))
+                      (vectorText "scorecard/scorecard")
+                      "byte for byte, rows sorted, verdicts carried"
+              | other -> failtestf "expected a scorecard, got %A" other
+          }
+
+          test "the empty snapshot behind output-snapshot/snapshot-empty projects to that vector's bytes" {
+              let key =
+                  match Codec.read (vectorText "output-snapshot/snapshot-empty") with
+                  | Ok(OutputSnapshotDoc s) -> s.CompositeKey
+                  | other -> failtestf "not a snapshot: %A" other
+
+              let record =
+                  { Key = Bridge.toManagerKey key
+                    Snapshot = { Quantities = [] }
+                    Scorecard = None
+                    RecordedAt = "2026-07-20T09:48:00+00:00" }
+                  : Fuaran.Modelling.OutputRecord
+
+              match Bridge.toWireOutputSnapshot key record with
+              | Error refusal -> failtestf "refused: %A" refusal
+              | Ok s ->
+                  Expect.equal
+                      (Codec.render (OutputSnapshotDoc s))
+                      (vectorText "output-snapshot/snapshot-empty")
+                      "an empty list, never an omission"
+          }
+
+          test "the manager's own key would address another fit, which is why the projection is handed the wire's" {
+              // The probe in the other direction: re-reading the manager key as a wire key
+              // loses the content reference, and the address moves with it.
+              let key = outcomeKey ()
+
+              match VintageName.tryParse (Bridge.toManagerKey key).DatasetVersion with
+              | Error e -> failtest e
+              | Ok unpinned ->
+                  Expect.notEqual
+                      (Codec.compositeKeyHash { key with Vintage = unpinned })
+                      (Codec.compositeKeyHash key)
+                      "an unpinned vintage is a different address"
+          } ]

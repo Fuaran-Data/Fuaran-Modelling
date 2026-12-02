@@ -178,6 +178,14 @@ commit, because the specification it snapshots registered the two families. It r
 reasoning above. The seam tag is unchanged at 1.3: the execution wire is the port behind the manager, not
 the seam in front of it, and nothing is asked of a dialect.
 
+The same draft then carries the bridge's projection of an output record onto those two families
+([D49](DECISIONS.md#d49--the-bridge-projects-an-output-record-onto-the-wire-addressed-by-the-fits-wire-key-and-refuses-what-the-wire-cannot-carry)).
+It adds and changes nothing else: `Bridge.toWireOutputSnapshot` and `Bridge.toWireScorecard` are new
+functions, and `OutputProjectionRefusal`, the closed union they refuse with, is a new type, so no
+existing type gained a case or a field, no signature moved, and no byte any writer writes changed. The
+execution corpus and its manifest pin are untouched: the projection reproduces the existing output
+vectors, it does not add to them. It rides the draft as an addition. The seam tag is unchanged at 1.3.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

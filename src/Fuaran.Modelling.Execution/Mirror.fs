@@ -55,7 +55,9 @@ module Registry =
           "registryQuery"
           "outcomePage"
           "scoreRequest"
-          "refusal" ]
+          "refusal"
+          "outputSnapshot"
+          "scorecard" ]
 
     /// §7.2 — dataset and artifact formats registered at version 1.
     let datasetFormats = [ "parquet"; "arrow-ipc"; "csv"; "ndjson" ]
@@ -556,6 +558,144 @@ type ScoreRequest =
       Input: VintageRef
       OutputDatasetId: string }
 
+// ---- §5.8 output snapshot ---------------------------------------------------
+
+/// A value read off a fitted artifact (§5.8). A tagged shape; the kinds are CLOSED
+/// (§7.10), because a value whose shape is guessed may be compared wrongly.
+type QuantityValue =
+    | ValueScalar of value: float
+    /// The bounds of a range, `low` ≤ `high`. Not a probabilistic claim.
+    | ValueInterval of low: float * high: float
+    /// Named buckets or quantiles. Carried, never compared: a bucket name means what its
+    /// emitter says it means. At least one entry.
+    | ValueDistribution of buckets: Map<string, float>
+    /// A label from the emitter's own vocabulary.
+    | ValueCategorical of label: string
+
+[<RequireQualifiedAccess>]
+module QuantityValue =
+
+    /// The `kind` discriminator this value encodes under.
+    let kindOf (v: QuantityValue) : string =
+        match v with
+        | ValueScalar _ -> "scalar"
+        | ValueInterval _ -> "interval"
+        | ValueDistribution _ -> "distribution"
+        | ValueCategorical _ -> "categorical"
+
+    /// §7.10 — the registered kinds, in registry order.
+    let kinds = [ "scalar"; "interval"; "distribution"; "categorical" ]
+
+/// One named value (§5.8). `Scope` is the part of the model it is about, `None` for
+/// the whole model; `Unit` is canonical unit text (§3.5), `None` where it states none.
+/// Both are late members, omitted from the wire when absent.
+type Quantity =
+    { Name: string
+      Scope: string option
+      Unit: string option
+      Value: QuantityValue }
+
+/// What a fitted model says, under the fit's own composite key (§5.8).
+///
+/// `(CompositeKeyHash, Name, Scope)` names one value: a snapshot that answers twice
+/// answers nothing, so a duplicate is refused rather than resolved. Empty `Quantities`
+/// is conformant and is a different fact from no snapshot.
+type OutputSnapshot =
+    { CompositeKeyHash: string
+      CompositeKey: CompositeKey
+      Quantities: Quantity list
+      RecordedAt: string }
+
+// ---- §5.9 scorecard ---------------------------------------------------------
+
+/// What the judging party does with a verdict, as it declared it (§5.9, §7.10).
+type Force =
+    | ForceHard
+    | ForceSoft of weight: float
+    | ForceReport
+
+[<RequireQualifiedAccess>]
+module Force =
+
+    let kindOf (f: Force) : string =
+        match f with
+        | ForceHard -> "hard"
+        | ForceSoft _ -> "soft"
+        | ForceReport -> "report"
+
+    /// §7.10 — the registered kinds, in registry order.
+    let kinds = [ "hard"; "soft"; "report" ]
+
+/// How much evidence stands behind an expectation (§5.9, §7.10). Shown beside every
+/// verdict, and gating nothing.
+type Strength =
+    | StrengthFirm
+    | StrengthTypical
+    | StrengthWeak
+
+[<RequireQualifiedAccess>]
+module Strength =
+
+    let encode (s: Strength) : string =
+        match s with
+        | StrengthFirm -> "firm"
+        | StrengthTypical -> "typical"
+        | StrengthWeak -> "weak"
+
+    let tryParse (text: string) : Result<Strength, string> =
+        match text with
+        | "firm" -> Ok StrengthFirm
+        | "typical" -> Ok StrengthTypical
+        | "weak" -> Ok StrengthWeak
+        | other -> Error("unknown strength '" + other + "' (§7.10 registers firm | typical | weak)")
+
+    /// §7.10 — the registered values, in registry order.
+    let values = [ "firm"; "typical"; "weak" ]
+
+/// What a criterion concluded (§5.9, §7.10). `VerdictUnevaluated` is never a pass or a
+/// failure; its reason is diagnostic and is not matched on.
+type Verdict =
+    | VerdictPass
+    | VerdictFail
+    | VerdictUnevaluated of reason: string
+
+[<RequireQualifiedAccess>]
+module Verdict =
+
+    let kindOf (v: Verdict) : string =
+        match v with
+        | VerdictPass -> "pass"
+        | VerdictFail -> "fail"
+        | VerdictUnevaluated _ -> "unevaluated"
+
+    /// §7.10 — the registered kinds, in registry order.
+    let kinds = [ "pass"; "fail"; "unevaluated" ]
+
+/// One criterion's verdict, with what it rests on (§5.9).
+///
+/// `Source` is OPAQUE — carried, never resolved. `Value` and `Margin` are late members
+/// and are in the quantity's unit; an `unevaluated` row carries no margin.
+type ScoreRow =
+    { CriterionId: string
+      Force: Force
+      Source: string
+      Strength: Strength
+      Verdict: Verdict
+      Value: QuantityValue option
+      Margin: float option }
+
+/// What a criteria set concluded about one fit's snapshot (§5.9).
+///
+/// The specification carries verdicts and never reaches them: nothing here recomputes a
+/// verdict from a value and a margin, or folds the rows into one number. `CriteriaHash`
+/// is OPAQUE — the set does not cross, so it cannot be recomputed.
+type Scorecard =
+    { CompositeKeyHash: string
+      CompositeKey: CompositeKey
+      CriteriaHash: string
+      Rows: ScoreRow list
+      RecordedAt: string }
+
 // ---- port-local shapes (NOT mirrored — no wire kind exists) -----------------
 
 /// Which stored artifacts match, a page at a time.
@@ -609,6 +749,8 @@ type Document =
     | OutcomePageDoc of OutcomePage
     | ScoreRequestDoc of ScoreRequest
     | RefusalDoc of Refusal
+    | OutputSnapshotDoc of OutputSnapshot
+    | ScorecardDoc of Scorecard
 
 [<RequireQualifiedAccess>]
 module Document =
@@ -636,3 +778,5 @@ module Document =
         | OutcomePageDoc _ -> "outcomePage"
         | ScoreRequestDoc _ -> "scoreRequest"
         | RefusalDoc _ -> "refusal"
+        | OutputSnapshotDoc _ -> "outputSnapshot"
+        | ScorecardDoc _ -> "scorecard"

@@ -1310,3 +1310,50 @@ record for a routine's definition hash to disagree with; the `routines` member, 
 The corpus is `conformance/specification-document.json`: one decision record and the writes against it
 — a minimal document, every member family, each omission, the canonical order, and every write refusal —
 run by `Contract.runDocumentCorpus` with a coverage gate over the member families and the refusal codes.
+
+## D48 — Output snapshots and scorecards cross the execution wire as two observer families, carried and never judged
+
+D46 records what a fitted model says (an output snapshot) and what a pre-registered criteria set
+concluded about it (a scorecard) beside the fit, in this library's own record. Neither crossed the
+model-execution wire, so a party that held only that wire could join a fit to its statistics and never to
+its estimates or its verdicts. The specification now registers both, as the `outputSnapshot` (§5.8) and
+`scorecard` (§5.9) document kinds in the observer profile, and this mirror models them. Five rulings
+shape the encoding.
+
+**The wire states the content of D46, in the specification's own grammar.** The core codec tags a
+shape with `$type` and sorts every member; the specification tags with `kind`, first, and writes a
+record's members in declaration order (§3.1, §3.4). The mirror follows the wire and the bridge maps,
+never the reverse, so the families are new shapes there rather than this library's bytes re-exported.
+A quantity value is one of four closed kinds (`scalar`, `interval` with `low` at most `high`,
+`distribution` with at least one bucket, `categorical`); a row's force is `hard`, `soft` with a weight,
+or `report`; its strength is `firm`, `typical` or `weak`; its verdict is `pass`, `fail`, or
+`unevaluated` with a reason. Every one of the four vocabularies is closed (§7.10), and an unknown value
+is refused under its own class, never defaulted, because a guessed verdict has been judged by its reader.
+
+**Both are addressed by the fit they are about.** Each carries the fit's composite key in full and its
+`compositeKeyHash`, and a stated address that a recomputation does not match is refused, as for a fit
+outcome (§4.3), under the family's own class. The hash vectors of both families are recomputed from the
+document's own key. The check is one function in the codec for all three families now that three carry
+it, rather than a copy per family.
+
+**Late members from the first day.** A family added after version 1 declares its optional members late
+from the start (§3.1 rule 5): a quantity's `scope` and `unit`, and a row's `value` and `margin`, are
+omitted when absent, never `null` and never the empty string. An empty scope is the whole model, which
+an omitted scope already says, so the mirror writes `Some ""` as omitted and reads an empty scope as
+malformed.
+
+**The wire orders and deduplicates what the record preserves.** The record keeps a dialect's quantities
+in the dialect's order; the wire sorts them by name, then scope (an omitted scope first), and refuses two
+with one name and scope, because `(compositeKeyHash, name, scope)` names one value. Rows sort by criterion
+and one criterion has one row. A scorecard's `criteriaHash` is the record's bare hex, carried as an
+opaque string rather than a content address: the set does not cross, so no reader can recompute it.
+
+**Verdicts are carried, never reached (§6.3).** Nothing in the mirror recomputes a verdict from a value
+and a margin, or folds rows into one number. The one rule about units is the record's: a criterion
+compares only where its unit is the quantity's, byte for byte, and where they differ the row is
+`unevaluated` and carries no margin (`scorecard-unevaluated-margin`); a distribution is carried and never
+compared. A row does not yet name the quantity it read; that is a later late member if a reader needs it.
+
+The bridge does not yet project an output record to these families; the mirror reads, writes and
+certifies them, and the projection is a change of its own. The manifest pin moves with the families, in
+the same commit, as `Conformance.pinnedManifestDigest` requires.

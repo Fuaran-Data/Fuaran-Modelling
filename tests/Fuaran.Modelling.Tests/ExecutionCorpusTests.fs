@@ -164,6 +164,91 @@ let corpusTests =
               // and means a family is coming rather than that anything is broken. The
               // manifest pin will have fired first; this names what changed.
               Expect.isEmpty (SpecCorpus.manifest ()).ReservedFamilies "reservedFamilies"
+          }
+
+          test "the output families are addressed by the fit they are about, and each address is recomputed" {
+              // §5.8 / §5.9 — a snapshot and a scorecard join to their fit through the
+              // composite-key address. A harness that defined no recomputation for these
+              // families would fail them; one that skipped them would pass by doing
+              // nothing, so each hash vector is asserted to have been recomputed.
+              let m = SpecCorpus.manifest ()
+
+              let hashVectors =
+                  m.Vectors
+                  |> List.filter (fun v -> (v.Family = "output-snapshot" || v.Family = "scorecard") && v.Kind = "hash")
+
+              Expect.equal
+                  (hashVectors |> List.map (fun v -> v.Family) |> List.distinct |> List.sort)
+                  [ "output-snapshot"; "scorecard" ]
+                  "each output family carries a hash vector"
+
+              let recomputed =
+                  results ()
+                  |> List.filter (fun r -> r.Code = ExecutionCodes.digestDrift && r.Passed)
+                  |> List.map (fun r -> r.Vector)
+                  |> Set.ofList
+
+              for v in hashVectors do
+                  Expect.isTrue (recomputed.Contains v.Id) (v.Id + ": its address was recomputed and matched")
+          }
+
+          test "every output reject class is exercised by a vector, and refused under its own class" {
+              let classes =
+                  [ RejectClass.snapshotCompositeKeyMismatch
+                    RejectClass.snapshotUnitInvalid
+                    RejectClass.snapshotIntervalInverted
+                    RejectClass.snapshotDistributionEmpty
+                    RejectClass.snapshotQuantityDuplicate
+                    RejectClass.snapshotValueKindUnknown
+                    RejectClass.scorecardCompositeKeyMismatch
+                    RejectClass.scorecardCriterionDuplicate
+                    RejectClass.scorecardUnevaluatedMargin
+                    RejectClass.scorecardVocabularyUnknown ]
+
+              let rejects =
+                  (SpecCorpus.manifest ()).Vectors
+                  |> List.filter (fun v ->
+                      v.Kind = "reject" && (v.Family = "output-snapshot" || v.Family = "scorecard"))
+
+              Expect.equal
+                  (rejects |> List.choose (fun v -> v.Reject) |> List.sort)
+                  (List.sort classes)
+                  "one reject vector per §7.9 output class"
+
+              for v in rejects do
+                  match Codec.read (SpecCorpus.load v) with
+                  | Ok _ -> failtestf "%s was read; it must be refused" v.Id
+                  | Error refusal -> Expect.equal (Some refusal.RejectClass) v.Reject v.Id
+          }
+
+          test "a scorecard carries the verdicts it was given and recomputes none of them" {
+              // §5.9 — the verdict is the judging party's. A hard failure, its source and
+              // strength, and the unevaluated rows each read back exactly as written;
+              // nothing here derives a verdict from a value and a margin.
+              let m = SpecCorpus.manifest ()
+
+              let card id =
+                  match Codec.read (SpecCorpus.load (m.Vectors |> List.find (fun v -> v.Id = id))) with
+                  | Ok(ScorecardDoc c) -> c
+                  | other -> failtestf "%s is not a scorecard: %A" id other
+
+              let rows = (card "scorecard/scorecard").Rows
+
+              let row id =
+                  rows |> List.find (fun r -> r.CriterionId = id)
+
+              Expect.equal (row "uplift-band").Verdict VerdictFail "a hard failure on an interval"
+              Expect.equal (row "uplift-band").Force ForceHard "is carried as hard"
+              Expect.equal (row "elasticity-price-sign").Source "norm:price-response" "a source is carried, opaque"
+              Expect.equal (row "elasticity-price-sign").Strength StrengthFirm "and the strength beside it"
+
+              let mismatch = (card "scorecard/scorecard-unit-mismatch").Rows
+
+              for r in mismatch do
+                  match r.Verdict with
+                  | VerdictUnevaluated _ ->
+                      Expect.isNone r.Margin (r.CriterionId + ": no margin where nothing was compared")
+                  | other -> failtestf "%s: expected unevaluated, got %A" r.CriterionId other
           } ]
 
 [<Tests>]
@@ -259,6 +344,42 @@ let goRedTests =
               expectFailure ExecutionCodes.roundTripBytes results
           }
 
+          test "a scorecard reader that let a margin onto an unevaluated row would be caught" {
+              // Remove the one thing that makes the vector a reject. The vector still says
+              // it must be refused, so a reader that skipped §5.9's margin rule shows up as
+              // a reject accepted — and the repaired document must itself be readable, or
+              // the probe proved nothing.
+              let m = SpecCorpus.manifest ()
+              let target = "scorecard/reject-unevaluated-margin"
+
+              let load (v: Vector) =
+                  if v.Id = target then
+                      (SpecCorpus.load v).Replace(",\"margin\":-12.5", "")
+                  else
+                      SpecCorpus.load v
+
+              let repaired = m.Vectors |> List.find (fun v -> v.Id = target) |> load
+              Expect.isOk (Codec.read repaired) "the repaired scorecard reads"
+
+              Conformance.run certifyingProfile (SpecCorpus.manifestText ()) m load
+              |> expectFailure ExecutionCodes.rejectAccepted
+          }
+
+          test "a snapshot whose quantities were reordered is caught" {
+              // §5.8 — quantities sort by name then scope. Re-encoding restores the
+              // order, so a document emitted in another order is not the canonical one.
+              let m = SpecCorpus.manifest ()
+
+              let load (v: Vector) =
+                  if v.Id = "output-snapshot/snapshot" then
+                      (SpecCorpus.load v).Replace("\"scope\":\"price\"", "\"scope\":\"zz-price\"")
+                  else
+                      SpecCorpus.load v
+
+              let results = Conformance.run certifyingProfile (SpecCorpus.manifestText ()) m load
+              expectFailure ExecutionCodes.roundTripBytes results
+          }
+
           test "certify reports the failure rather than swallowing it" {
               match
                   Conformance.certify
@@ -278,7 +399,9 @@ let goRedTests =
               let probes =
                   [ "quarterly-panel", "quarterly-panelX"
                     "\"limit\":0", "\"limit\":50"
-                    "\\\"scale\\\":2.5", "\\\"scale\\\":2.6" ]
+                    "\\\"scale\\\":2.5", "\\\"scale\\\":2.6"
+                    ",\"margin\":-12.5", ""
+                    "\"scope\":\"price\"", "\"scope\":\"zz-price\"" ]
 
               let corpus =
                   (SpecCorpus.manifest ()).Vectors

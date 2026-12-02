@@ -157,7 +157,7 @@ module Conformance =
     /// vectors, and re-pin in the same commit. A pin advanced by itself is a snapshot
     /// that has stopped being one.
     let pinnedManifestDigest =
-        "7c15eb590d064f70a399fcd503ce3fb150dc7e8b42d6b5ce8077c8fd77afdf1f"
+        "139f25b2dac1886e006f01f0152f66834a0a85bf4a320dc5b20324444c8af23a"
 
     /// The families this snapshot implements. A manifest naming one that is not here
     /// is a specification that grew a shape the mirror does not model.
@@ -169,7 +169,9 @@ module Conformance =
           "registry-query"
           "score-request"
           "refusal"
-          "spec-hash" ]
+          "spec-hash"
+          "output-snapshot"
+          "scorecard" ]
 
     // ---- reading the manifest ------------------------------------------------
 
@@ -356,6 +358,9 @@ module Conformance =
                 match v.Family, document with
                 | "fit-outcome", CompositeKeyDoc key -> Ok(Codec.compositeKeyHash key)
                 | "fit-outcome", FitOutcomeDoc outcome -> Ok(Codec.compositeKeyHash outcome.CompositeKey)
+                // The output families are addressed by the fit they are about (§9.4).
+                | "output-snapshot", OutputSnapshotDoc snapshot -> Ok(Codec.compositeKeyHash snapshot.CompositeKey)
+                | "scorecard", ScorecardDoc card -> Ok(Codec.compositeKeyHash card.CompositeKey)
                 | "spec-hash", FitSubmissionDoc submission -> intermediateOf submission |> Result.map Digest.sha256
                 | family, _ -> Error("no recomputation is defined for a hash vector in family '" + family + "'")
 

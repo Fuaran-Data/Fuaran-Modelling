@@ -52,6 +52,16 @@ module RejectClass =
     let queryStatusUnknown = "query-status-unknown"
     let queryCursorInvalid = "query-cursor-invalid"
     let scoreOutputCollidesWithInput = "score-output-collides-with-input"
+    let snapshotCompositeKeyMismatch = "snapshot-composite-key-mismatch"
+    let snapshotUnitInvalid = "snapshot-unit-invalid"
+    let snapshotIntervalInverted = "snapshot-interval-inverted"
+    let snapshotDistributionEmpty = "snapshot-distribution-empty"
+    let snapshotQuantityDuplicate = "snapshot-quantity-duplicate"
+    let snapshotValueKindUnknown = "snapshot-value-kind-unknown"
+    let scorecardCompositeKeyMismatch = "scorecard-composite-key-mismatch"
+    let scorecardCriterionDuplicate = "scorecard-criterion-duplicate"
+    let scorecardUnevaluatedMargin = "scorecard-unevaluated-margin"
+    let scorecardVocabularyUnknown = "scorecard-vocabulary-unknown"
 
     /// The one class a submitter rather than an executor must catch (§2, §4.5).
     let submissionSpecHashNonCanonical = "submission-spec-hash-non-canonical"
@@ -350,6 +360,94 @@ module Codec =
               "input", encodeVintageRef s.Input
               "outputDatasetId", DStr s.OutputDatasetId ]
 
+    /// A tagged shape (§3.4): the `kind` discriminator first, then the case's members.
+    let private tagged (kind: string) (fields: (string * Doc) list) : Doc = DRec(("kind", DStr kind) :: fields)
+
+    let encodeQuantityValue (v: QuantityValue) : Doc =
+        tagged
+            (QuantityValue.kindOf v)
+            (match v with
+             | ValueScalar value -> [ "value", DReal value ]
+             | ValueInterval(low, high) -> [ "low", DReal low; "high", DReal high ]
+             // A map, so its keys sort.
+             | ValueDistribution buckets ->
+                 [ "buckets", DMap(buckets |> Map.toList |> List.map (fun (k, x) -> k, DReal x)) ]
+             | ValueCategorical label -> [ "label", DStr label ])
+
+    /// A late member that is never the empty string: an empty scope is the whole model,
+    /// which is what an omitted one already says (§5.8).
+    let private lateText (name: string) (value: string option) : (string * Doc) list =
+        late name (value |> Option.filter (fun s -> s <> "") |> Option.map DStr)
+
+    let encodeQuantity (q: Quantity) : Doc =
+        DRec(
+            [ "name", DStr q.Name ]
+            @ lateText "scope" q.Scope
+            @ lateText "unit" q.Unit
+            @ [ "value", encodeQuantityValue q.Value ]
+        )
+
+    /// §5.8 — by name, then by scope, an omitted scope sorting before every other.
+    let private quantityOrder (a: Quantity) (b: Quantity) : int =
+        let scope (q: Quantity) =
+            q.Scope |> Option.filter (fun s -> s <> "")
+
+        match ordinal a.Name b.Name with
+        | 0 ->
+            match scope a, scope b with
+            | None, None -> 0
+            | None, Some _ -> -1
+            | Some _, None -> 1
+            | Some x, Some y -> ordinal x y
+        | c -> c
+
+    let encodeOutputSnapshot (s: OutputSnapshot) : Doc =
+        DRec
+            [ "compositeKeyHash", DStr s.CompositeKeyHash
+              "compositeKey", encodeCompositeKey s.CompositeKey
+              "quantities", DList(s.Quantities |> List.sortWith quantityOrder |> List.map encodeQuantity)
+              "recordedAt", DStr s.RecordedAt ]
+
+    let encodeForce (f: Force) : Doc =
+        tagged
+            (Force.kindOf f)
+            (match f with
+             | ForceSoft weight -> [ "weight", DReal weight ]
+             | ForceHard
+             | ForceReport -> [])
+
+    let encodeVerdict (v: Verdict) : Doc =
+        tagged
+            (Verdict.kindOf v)
+            (match v with
+             | VerdictUnevaluated reason -> [ "reason", DStr reason ]
+             | VerdictPass
+             | VerdictFail -> [])
+
+    let encodeScoreRow (r: ScoreRow) : Doc =
+        DRec(
+            [ "criterionId", DStr r.CriterionId
+              "force", encodeForce r.Force
+              "source", DStr r.Source
+              "strength", DStr(Strength.encode r.Strength)
+              "verdict", encodeVerdict r.Verdict ]
+            @ late "value" (r.Value |> Option.map encodeQuantityValue)
+            @ late "margin" (r.Margin |> Option.map DReal)
+        )
+
+    let encodeScorecard (c: Scorecard) : Doc =
+        DRec
+            [ "compositeKeyHash", DStr c.CompositeKeyHash
+              "compositeKey", encodeCompositeKey c.CompositeKey
+              "criteriaHash", DStr c.CriteriaHash
+              "rows",
+              DList(
+                  c.Rows
+                  |> List.sortWith (fun a b -> ordinal a.CriterionId b.CriterionId)
+                  |> List.map encodeScoreRow
+              )
+              "recordedAt", DStr c.RecordedAt ]
+
     let private encodeBody (d: Document) : Doc =
         match d with
         | VintageRefDoc v -> encodeVintageRef v
@@ -363,6 +461,8 @@ module Codec =
         | OutcomePageDoc p -> encodeOutcomePage p
         | ScoreRequestDoc s -> encodeScoreRequest s
         | RefusalDoc r -> encodeRefusal r
+        | OutputSnapshotDoc s -> encodeOutputSnapshot s
+        | ScorecardDoc c -> encodeScorecard c
 
     /// A document in its envelope (§5.1). There is no bare-body form.
     let encode (d: Document) : Doc =
@@ -800,6 +900,123 @@ module Codec =
                   OutputDatasetId = outputDatasetId }
         }
 
+    /// A string the specification requires to be non-empty (§5.8, §5.9).
+    let private asNonEmpty (v: JsonValue) : Result<string, string> =
+        asString v
+        |> Result.bind (fun s -> if s = "" then Error "expected a non-empty string" else Ok s)
+
+    let private decodeQuantityValue (v: JsonValue) : Result<QuantityValue, string> =
+        res {
+            let! kind = field "kind" asString v
+
+            match kind with
+            | "scalar" ->
+                let! value = field "value" asReal v
+                return ValueScalar value
+            | "interval" ->
+                let! low = field "low" asReal v
+                let! high = field "high" asReal v
+                return ValueInterval(low, high)
+            | "distribution" ->
+                let! buckets = field "buckets" (asMap asReal) v
+                return ValueDistribution buckets
+            | "categorical" ->
+                let! label = field "label" asString v
+                return ValueCategorical label
+            | other -> return! Error("unknown quantity value kind '" + other + "' (§7.10)")
+        }
+
+    let private decodeQuantity (v: JsonValue) : Result<Quantity, string> =
+        res {
+            let! name = field "name" asNonEmpty v
+            let! scope = lateField "scope" asNonEmpty v
+            let! unit = lateField "unit" asString v
+            let! value = field "value" decodeQuantityValue v
+
+            return
+                { Name = name
+                  Scope = scope
+                  Unit = unit
+                  Value = value }
+        }
+
+    let private decodeOutputSnapshot (v: JsonValue) : Result<OutputSnapshot, string> =
+        res {
+            let! compositeKeyHash = field "compositeKeyHash" asString v
+            let! key = field "compositeKey" decodeCompositeKey v
+            let! quantities = field "quantities" (asList decodeQuantity) v
+            let! recordedAt = field "recordedAt" asString v
+
+            return
+                { CompositeKeyHash = compositeKeyHash
+                  CompositeKey = key
+                  Quantities = quantities
+                  RecordedAt = recordedAt }
+        }
+
+    let private decodeForce (v: JsonValue) : Result<Force, string> =
+        res {
+            let! kind = field "kind" asString v
+
+            match kind with
+            | "hard" -> return ForceHard
+            | "soft" ->
+                let! weight = field "weight" asReal v
+                return ForceSoft weight
+            | "report" -> return ForceReport
+            | other -> return! Error("unknown force kind '" + other + "' (§7.10)")
+        }
+
+    let private decodeVerdict (v: JsonValue) : Result<Verdict, string> =
+        res {
+            let! kind = field "kind" asString v
+
+            match kind with
+            | "pass" -> return VerdictPass
+            | "fail" -> return VerdictFail
+            | "unevaluated" ->
+                let! reason = field "reason" asNonEmpty v
+                return VerdictUnevaluated reason
+            | other -> return! Error("unknown verdict kind '" + other + "' (§7.10)")
+        }
+
+    let private decodeScoreRow (v: JsonValue) : Result<ScoreRow, string> =
+        res {
+            let! criterionId = field "criterionId" asNonEmpty v
+            let! force = field "force" decodeForce v
+            let! source = field "source" asString v
+            let! strengthText = field "strength" asString v
+            let! strength = Strength.tryParse strengthText
+            let! verdict = field "verdict" decodeVerdict v
+            let! value = lateField "value" decodeQuantityValue v
+            let! margin = lateField "margin" asReal v
+
+            return
+                { CriterionId = criterionId
+                  Force = force
+                  Source = source
+                  Strength = strength
+                  Verdict = verdict
+                  Value = value
+                  Margin = margin }
+        }
+
+    let private decodeScorecard (v: JsonValue) : Result<Scorecard, string> =
+        res {
+            let! compositeKeyHash = field "compositeKeyHash" asString v
+            let! key = field "compositeKey" decodeCompositeKey v
+            let! criteriaHash = field "criteriaHash" asNonEmpty v
+            let! rows = field "rows" (asList decodeScoreRow) v
+            let! recordedAt = field "recordedAt" asString v
+
+            return
+                { CompositeKeyHash = compositeKeyHash
+                  CompositeKey = key
+                  CriteriaHash = criteriaHash
+                  Rows = rows
+                  RecordedAt = recordedAt }
+        }
+
     // ---- decoding: the semantic rules ---------------------------------------
 
     let private refuse (rejectClass: string) (refusal: Refusal) (detail: string) : Result<'T, ReadRefusal> =
@@ -884,19 +1101,25 @@ module Codec =
                     | Ok() -> validateSubmission s)
                 (Ok())
 
-    let validateOutcome (o: FitOutcome) : Result<unit, ReadRefusal> =
-        // §4.3 consequence 3 — an outcome whose stated identity does not match a
-        // recomputation over its own composite key is CORRUPT and must be refused,
-        // never stored. It is a different condition from an unknown key and is
-        // reported differently.
-        let recomputed = compositeKeyHash o.CompositeKey
+    /// §4.3 consequence 3 — a document whose stated identity does not match a
+    /// recomputation over its own composite key is CORRUPT and must be refused, never
+    /// stored. It is a different condition from an unknown key and is reported
+    /// differently. Every family that carries a key carries this rule, under its own class.
+    let private checkAddress (rejectClass: string) (stated: string) (key: CompositeKey) : Result<unit, ReadRefusal> =
+        let recomputed = compositeKeyHash key
 
-        if recomputed <> o.CompositeKeyHash then
+        if recomputed <> stated then
             refuse
-                RejectClass.outcomeCompositeKeyMismatch
+                rejectClass
                 (InvalidSubmission "compositeKeyHash does not match a recomputation over compositeKey")
-                ("stated " + o.CompositeKeyHash + ", recomputed " + recomputed)
+                ("stated " + stated + ", recomputed " + recomputed)
         else
+            Ok()
+
+    let validateOutcome (o: FitOutcome) : Result<unit, ReadRefusal> =
+        match checkAddress RejectClass.outcomeCompositeKeyMismatch o.CompositeKeyHash o.CompositeKey with
+        | Error e -> Error e
+        | Ok() ->
             // §5.4 — a unit is canonical unit text (§3.5), it names a diagnostic the outcome
             // carries, and a verdict is stated in its diagnostic's unit (§5.3's gate rule).
             let invalid =
@@ -981,6 +1204,78 @@ module Codec =
         else
             Ok()
 
+    let validateOutputSnapshot (s: OutputSnapshot) : Result<unit, ReadRefusal> =
+        let detailOf (q: Quantity) =
+            "quantity '"
+            + q.Name
+            + (match q.Scope with
+               | Some scope -> "' in scope '" + scope + "'"
+               | None -> "'")
+
+        // The first broken quantity, by the first rule it breaks, in the §7.9 order.
+        let broken =
+            s.Quantities
+            |> List.tryPick (fun q ->
+                let unitError =
+                    q.Unit
+                    |> Option.bind (fun u ->
+                        match UnitText.check u with
+                        | Ok() -> None
+                        | Error e -> Some e)
+
+                match unitError, q.Value with
+                | Some e, _ -> Some(RejectClass.snapshotUnitInvalid, detailOf q + ": " + e)
+                | None, ValueInterval(low, high) when low > high ->
+                    Some(
+                        RejectClass.snapshotIntervalInverted,
+                        detailOf q + ": low " + string low + " is above high " + string high
+                    )
+                | None, ValueDistribution buckets when Map.isEmpty buckets ->
+                    Some(RejectClass.snapshotDistributionEmpty, detailOf q + ": a distribution with no buckets")
+                | _ -> None)
+
+        let duplicate =
+            s.Quantities
+            |> List.countBy (fun q -> q.Name, q.Scope |> Option.filter (fun x -> x <> ""))
+            |> List.tryFind (fun (_, n) -> n > 1)
+
+        match checkAddress RejectClass.snapshotCompositeKeyMismatch s.CompositeKeyHash s.CompositeKey with
+        | Error e -> Error e
+        | Ok() ->
+            match broken, duplicate with
+            | Some(rejectClass, detail), _ -> refuse rejectClass (InvalidSubmission detail) detail
+            | None, Some((name, _), _) ->
+                // A snapshot that answers twice answers nothing (§5.8).
+                let detail = "quantity '" + name + "' is reported twice in one scope"
+                refuse RejectClass.snapshotQuantityDuplicate (InvalidSubmission detail) detail
+            | None, None -> validateVintage s.CompositeKey.Vintage
+
+    let validateScorecard (c: Scorecard) : Result<unit, ReadRefusal> =
+        let duplicate =
+            c.Rows
+            |> List.countBy (fun r -> r.CriterionId)
+            |> List.tryFind (fun (_, n) -> n > 1)
+
+        // §5.9 — no distance was measured where nothing was compared.
+        let marginOnUnevaluated =
+            c.Rows
+            |> List.tryFind (fun r ->
+                match r.Verdict, r.Margin with
+                | VerdictUnevaluated _, Some _ -> true
+                | _ -> false)
+
+        match checkAddress RejectClass.scorecardCompositeKeyMismatch c.CompositeKeyHash c.CompositeKey with
+        | Error e -> Error e
+        | Ok() ->
+            match duplicate, marginOnUnevaluated with
+            | Some(id, _), _ ->
+                let detail = "criterion '" + id + "' has more than one row"
+                refuse RejectClass.scorecardCriterionDuplicate (InvalidSubmission detail) detail
+            | None, Some r ->
+                let detail = "criterion '" + r.CriterionId + "' is unevaluated and carries a margin"
+                refuse RejectClass.scorecardUnevaluatedMargin (InvalidSubmission detail) detail
+            | None, None -> validateVintage c.CompositeKey.Vintage
+
     /// The two CLOSED vocabularies inside a submission, checked against the raw
     /// document before it is decoded into the mirror.
     ///
@@ -1023,6 +1318,58 @@ module Codec =
                 match SubmitterClass.tryParse text with
                 | Ok _ -> Ok()
                 | Error detail -> refuse RejectClass.submissionSubmitterClassUnknown (InvalidSubmission detail) detail
+
+    /// The four CLOSED output vocabularies (§7.10), checked against the raw body before
+    /// it is decoded, for the reason `validateClosedVocabularies` gives: §7.9 names a
+    /// class for an unknown value, and a decoder that failed with a shape error would
+    /// have collapsed it into `envelope-malformed`. The vocabulary decides the class, so
+    /// a quantity value of an unknown kind is `snapshot-value-kind-unknown` wherever it
+    /// appears, a scorecard row's value included.
+    let private validateOutputVocabularies (body: JsonValue) : Result<unit, ReadRefusal> =
+        let items name =
+            match field name (asList Ok) body with
+            | Error _ -> []
+            | Ok values -> values
+
+        // A missing or mistyped member is a shape failure, which the decoder reports in
+        // its own words; this check is about the VALUE.
+        let unknownIn (path: JsonValue -> Result<string, string>) (known: string list) (v: JsonValue) =
+            match path v with
+            | Ok text when not (List.contains text known) -> Some text
+            | _ -> None
+
+        let kindOf (memberName: string) (v: JsonValue) =
+            prop memberName v |> Result.bind (field "kind" asString)
+
+        let valueKind = unknownIn (kindOf "value") QuantityValue.kinds
+
+        let vocabularyOf (row: JsonValue) =
+            [ "force", unknownIn (kindOf "force") Force.kinds row
+              "strength", unknownIn (field "strength" asString) Strength.values row
+              "verdict", unknownIn (kindOf "verdict") Verdict.kinds row ]
+            |> List.tryPick (fun (what, unknown) -> unknown |> Option.map (fun text -> what, text))
+
+        let outOf (registered: string) (what: string) (text: string) =
+            "unknown " + what + " '" + text + "' (§7.10 registers " + registered + ")"
+
+        match (items "quantities" @ items "rows") |> List.tryPick valueKind with
+        | Some text ->
+            let detail =
+                outOf (String.concat " | " QuantityValue.kinds) "quantity value kind" text
+
+            refuse RejectClass.snapshotValueKindUnknown (InvalidSubmission detail) detail
+        | None ->
+            match items "rows" |> List.tryPick vocabularyOf with
+            | Some(what, text) ->
+                let registered =
+                    match what with
+                    | "force" -> Force.kinds
+                    | "strength" -> Strength.values
+                    | _ -> Verdict.kinds
+
+                let detail = outOf (String.concat " | " registered) what text
+                refuse RejectClass.scorecardVocabularyUnknown (InvalidSubmission detail) detail
+            | None -> Ok()
 
     // ---- reading -------------------------------------------------------------
 
@@ -1094,6 +1441,13 @@ module Codec =
                                 ||> List.fold (fun acc o -> acc |> Result.bind (fun () -> validateOutcome o)))
                         | "scoreRequest" -> body bodyValue decodeScoreRequest ScoreRequestDoc validateScoreRequest
                         | "refusal" -> body bodyValue decodeRefusal RefusalDoc (fun _ -> Ok())
+                        | "outputSnapshot" ->
+                            validateOutputVocabularies bodyValue
+                            |> Result.bind (fun () ->
+                                body bodyValue decodeOutputSnapshot OutputSnapshotDoc validateOutputSnapshot)
+                        | "scorecard" ->
+                            validateOutputVocabularies bodyValue
+                            |> Result.bind (fun () -> body bodyValue decodeScorecard ScorecardDoc validateScorecard)
                         | unknown ->
                             // §5.1.1 — never guessed at from the body's shape.
                             // Registering a new kind is additive, so an unknown kind is

@@ -165,6 +165,19 @@ description, is a separate optional interface (D28), so every earlier dialect â€
 included, which declines it â€” keeps compiling and conforming. Both dialect corpora re-emit with the new
 tag and nothing else, and the document's own corpus, `conformance/specification-document.json`, is new.
 
+The same draft then carries output snapshots and scorecards across the execution wire
+([D48](DECISIONS.md#d48--output-snapshots-and-scorecards-cross-the-execution-wire-as-two-observer-families-carried-and-never-judged)),
+and in the types that change is breaking. `Fuaran.Modelling.Execution`'s `Document` is a closed union,
+and it gained two cases (`OutputSnapshotDoc` and `ScorecardDoc`), so an exhaustive match over it outside
+this repository stops compiling until it is told about them. Everything else is new: the mirror types the
+two cases carry, their two registered kinds, their encoders and decoders, the four closed output
+vocabularies, and ten new reject classes, each a name a reader may now see in a refusal. No existing
+record gained a field and no existing wire kind moved a byte; the decision record the manager writes is
+untouched. The execution tier's manifest pin (`Conformance.pinnedManifestDigest`) moved in the same
+commit, because the specification it snapshots registered the two families. It rides the draft on the
+reasoning above. The seam tag is unchanged at 1.3: the execution wire is the port behind the manager, not
+the seam in front of it, and nothing is asked of a dialect.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

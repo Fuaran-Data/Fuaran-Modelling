@@ -160,6 +160,7 @@ let corpusTests =
                     "packs"
                     "projector"
                     "remedies"
+                    "render"
                     "routines"
                     "universal"
                     "validator" ]

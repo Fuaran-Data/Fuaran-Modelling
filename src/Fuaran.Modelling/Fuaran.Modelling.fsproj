@@ -49,6 +49,11 @@
          in this wire, and pinned by the contract pack, so it follows the codec and precedes
          the pack. -->
     <Compile Include="SpecificationDocument.fs" />
+    <!-- The recreate check and the readable view (D54) read a document and nothing the pack
+         pins, so they follow the document and precede the pack; the view shows the check's
+         portability claim, so it follows the check. -->
+    <Compile Include="Recreate.fs" />
+    <Compile Include="ReadableView.fs" />
     <Compile Include="Contract.fs" />
   </ItemGroup>
   <ItemGroup>

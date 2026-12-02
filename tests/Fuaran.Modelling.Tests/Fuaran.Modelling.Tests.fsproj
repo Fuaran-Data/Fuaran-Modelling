@@ -50,6 +50,7 @@
     <Compile Include="SelectionTests.fs" />
     <Compile Include="GuidanceTests.fs" />
     <Compile Include="RoutinesTests.fs" />
+    <Compile Include="RecreateTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

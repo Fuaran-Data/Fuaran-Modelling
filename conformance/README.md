@@ -13,7 +13,7 @@ implementations agree or one of them is wrong.
 | Format | JSON, one document per dialect |
 | Naming | `<dialect-id>.json` |
 | Current | [`reference-linear.json`](reference-linear.json) — the reference dialect's corpus; [`compute-fit.json`](compute-fit.json) — the Compute dialect's (`Fuaran.Modelling.Compute`) |
-| Also here | [`specification-document.json`](specification-document.json) — the model specification document's corpus, which is the manager's rather than a dialect's ([below](#the-model-specification-document-corpus)) |
+| Also here | [`specification-document.json`](specification-document.json) — the model specification document's corpus, which is the manager's rather than a dialect's ([below](#the-model-specification-document-corpus)); [`recreate.json`](recreate.json) — the recreate check's corpus, the manager's too ([below](#the-recreate-corpus)) |
 | Harness | `Conformance.parseCorpus` → `Conformance.run` → `Conformance.certify` |
 
 ## Why the fixtures pin observed values
@@ -39,7 +39,7 @@ expectation that moved on its own.
 {
   "corpus": "dialect-conformance",
   "corpusVersion": 1,
-  "seamVersion": "1.5",
+  "seamVersion": "1.6",
   "dialect": "<dialect id>",
   "projector":  [ ... ],
   "importer":   [ ... ],
@@ -206,6 +206,14 @@ the manager's write checks accept. A dialect that declines the obligation is rep
 `DIALECT-DESCRIBE-EMPTY`: its description is the empty one, so its documents carry no dialect-owned
 member.
 
+### The readable body (OPTIONAL, seam 1.6) — no family of its own
+
+The twelfth obligation (`IReadableBody`, D54) renders a body as titled sections of lines for the
+document's readable view. Like the model description it has no fixtures: what a view of a body says is
+the dialect's, for a person to read. The harness renders every projector fixture's pinned payload and
+checks that it is rendered, the same way three times. A dialect that declines the obligation is
+reported with a passing `DIALECT-RENDER-DECLINED`: its bodies are shown as written.
+
 ### `remedies` — the remedy catalogue (OPTIONAL, seam 1.4)
 
 ```json
@@ -305,6 +313,8 @@ can look up what broke without reading the harness.
 | `DIALECT-DESCRIBE-EMPTY` | a dialect declining the model-description obligation describes the empty description |
 | `DIALECT-DESCRIBE-FAILED` / `-NONDETERMINISTIC` | a dialect implementing it describes every payload it projects, and stably |
 | `DIALECT-DESCRIBE-REFUSED` | the description is one the manager's write checks accept |
+| `DIALECT-RENDER-DECLINED` | a dialect declining the readable-body obligation shows its bodies as written |
+| `DIALECT-RENDER-FAILED` / `-NONDETERMINISTIC` | a dialect implementing it renders every payload it projects, and stably |
 | `DIALECT-REMEDY-DUPLICATE` / `-UNDESCRIBED` | declared remedies have distinct ids and are described |
 | `DIALECT-REMEDY-UNREPAIRABLE` | every remedy repairs a pattern the output catalogue can report |
 | `DIALECT-REMEDY-MOVES` | every remedy names described moves, with distinct ids |
@@ -362,8 +372,8 @@ Run them against your own harness before trusting it to pass yours.
 
 ## Re-emitting
 
-Both corpora are generated from the fixture modules in the test project (`CorpusFixtures` and
-`ComputeCorpusFixtures`), by one command:
+Every corpus here is generated from the fixture modules in the test project (`CorpusFixtures`,
+`ComputeCorpusFixtures`, the document corpus's contract pack and `RecreateTests`), by one command:
 
 ```
 dotnet run --project tests/Fuaran.Modelling.Tests -- --emit-corpus
@@ -410,3 +420,50 @@ member family (`manifest`, `body`, `functions`, `hostFunctions`, `sources`, `ref
 `criteria`, `routines`, `provenance`) and every write refusal, and checks that the pinned caps are the caps as
 ruled. `Contract.parseDocumentCorpus` → `Contract.runDocumentCorpus` runs it; the
 `specification-document` contract law runs the corpus this build writes.
+
+## The recreate corpus
+
+[`recreate.json`](recreate.json) is the corpus of the recreate check (D54): given a document and a
+host, does the document rebuild there with the same hash? Like the document corpus it is the manager's,
+so it has its own shape:
+
+```json
+{
+  "corpus": "recreate-check",
+  "corpusVersion": 1,
+  "documentVersion": "1",
+  "vectors": [
+    { "name": "source-absent",
+      "document": { "kind": "modelSpecification", "manifest": { }, "body": "...", "provenance": { } },
+      "host": { "dialects": [ "reference-linear" ],
+                "evaluators": [ { "package": "...", "version": "1.4", "satisfies": [ ">=1.0 <2.0" ] } ],
+                "hostFunctions": [ ], "sources": [ ], "derivations": [ { "routine": { }, "chain": [ ] } ] },
+      "expect": { "$type": "notRecreatable",
+                  "findings": [ { "$type": "sourceAbsent", "role": "sales" } ] } }
+  ]
+}
+```
+
+Each vector's `host` is an in-memory host: the dialects it holds **by name**, the evaluators it holds
+with the ranges each satisfies (a range is opaque to the manager, so the host states it), the host
+functions it has registered, the sources it resolves by role, and the derivation chains it can replay.
+The dialect names are resolved to bindings by whoever runs the corpus; this repository's are
+`ReferenceDialect.recreateBinding`:
+
+| Name | The binding |
+|---|---|
+| `reference-linear` | the reference dialect |
+| `reference-linear/stale-seam` | the reference dialect targeting a seam this build does not implement |
+| `reference-linear/constant-hash` | the reference dialect with a `Mint` that disagrees with every spec hash |
+
+`expect` is the check's result, pinned whole: `recreatable`; `migrated`, with both format versions,
+both hashes and the body as the current format writes it; or `notRecreatable`, with every finding in
+the check's order, each naming the piece and the two values that disagreed. The reason a body could
+not be read is the dialect's text for a person and is not pinned.
+
+The run requires every vector's dialects to resolve (`RECREATE-BINDING-UNKNOWN`), the pinned result
+(`RECREATE-DRIFT`) three times over (`RECREATE-NONDETERMINISTIC`), and a readable view carrying the
+document's address and one requirement line per host function (`RECREATE-VIEW`). Across the corpus,
+`RECREATE-COVERAGE` requires this build's document version and a vector reaching `recreatable`,
+`migrated` and every one of the fourteen findings. `Conformance.parseRecreateCorpus` →
+`Conformance.runRecreateCorpus` runs it.

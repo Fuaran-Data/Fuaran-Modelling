@@ -301,6 +301,19 @@ It adds op cases, unlike D50 and D51:
 - **The agreement rate** — a read, per decision kind, of how many answered cards took the recommendation.
   It is evidence for widening autonomy, and nothing here reads it to change what a grant allows.
 
+## Recreating a model, and reading it
+
+A model specification document (D47) says what a model needs; two reads answer what a person handed one
+asks first (D54). **`Recreate.check`** asks a host — its dialects, evaluators, host-function registry,
+sources by role and routine derivations, each a port the caller supplies — whether the document rebuilds
+there with the same hash. It answers `Recreatable`, `Migrated` (a body in an older format, re-read and
+re-minted under the current one: both formats and both hashes, never reported as a match) or
+`NotRecreatable` with every missing or different piece, each naming the two values that disagreed. The
+portability claim (`Portable`, or the host functions to register) is derived from the document.
+**`Seam.view`** projects the document for a person: its content address, its host-function requirements
+first, then every member as lines, with the body rendered by its dialect (the seam's optional twelfth
+obligation, `IReadableBody`) or shown as written. The view judges nothing and is never stored.
+
 ## Using it
 
 ```fsharp
@@ -351,7 +364,7 @@ Session.ofJsonl hashFn text          // verified on the way in — a tampered id
 
 ## Seams
 
-**The dialect seam** (`Fuaran.Modelling.DialectSeam`, now at version 1.4). A dialect supplies six
+**The dialect seam** (`Fuaran.Modelling.DialectSeam`, now at version 1.6). A dialect supplies six
 things, and may optionally supply four more: the typed spec
 tree for its model class, its validators, a projector that renders that tree to the payload crossing
 the execution wire, a parse-back importer with a residue report, its own gate vocabulary mapped onto

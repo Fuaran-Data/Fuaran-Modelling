@@ -133,6 +133,18 @@ module Codes =
     let routineDrift = "DIALECT-ROUTINE-DRIFT"
     let routineNondeterministic = "DIALECT-ROUTINE-NONDETERMINISTIC"
 
+    // ---- the readable body (optional obligation, seam 1.6, D54) ----
+    let renderDeclined = "DIALECT-RENDER-DECLINED"
+    let renderFailed = "DIALECT-RENDER-FAILED"
+    let renderNondeterministic = "DIALECT-RENDER-NONDETERMINISTIC"
+
+    // ---- the recreate corpus (D54): the manager's, not a dialect's ----
+    let recreateBindingUnknown = "RECREATE-BINDING-UNKNOWN"
+    let recreateDrift = "RECREATE-DRIFT"
+    let recreateNondeterministic = "RECREATE-NONDETERMINISTIC"
+    let recreateView = "RECREATE-VIEW"
+    let recreateCoverage = "RECREATE-COVERAGE"
+
 /// A projector fixture: an authoring document, and the exact bytes and hash the dialect
 /// must produce from it.
 type ProjectorCase =
@@ -300,6 +312,19 @@ type CheckResult =
       Code: string
       Passed: bool
       Detail: string }
+
+/// One recreate vector (D54): a document, the host it is checked against, and the result the
+/// check pins for it, as its canonical encoding.
+type RecreateCase =
+    { VectorName: string
+      VectorDocument: SpecificationDocument
+      VectorHost: InMemoryHost
+      VectorExpect: JVal }
+
+/// The recreate corpus: the manager's own, run against any dialect bindings a host supplies.
+type RecreateCorpus =
+    { ReadsDocumentVersion: string
+      Cases: RecreateCase list }
 
 /// The corpus document format, and the harness that runs it.
 [<RequireQualifiedAccess>]
@@ -1614,6 +1639,14 @@ module Conformance =
 
     // ---- description (the optional ninth obligation, D47) ----------------------
 
+    /// A projector fixture's pinned payload, tagged as this dialect's: what the description and
+    /// readable-body checks hand the dialect, so each is asked about a body it projects.
+    let private fixturePayload (d: IDialect<'Spec>) (c: ProjectorCase) : SpecPayload =
+        { Dialect = d.Identity.Id
+          Format = d.Identity.PayloadFormat
+          Body = c.Bytes
+          SpecHash = c.Hash }
+
     /// The description of every projector fixture's pinned payload. A dialect that declines the
     /// obligation must describe the empty description — its document's dialect-owned members
     /// empty rather than some other shape — and passes visibly. One that implements it must
@@ -1622,12 +1655,7 @@ module Conformance =
     /// and what the manager requires of it is checked here.
     let private describeChecks (d: IDialect<'Spec>) (cases: ProjectorCase list) : CheckResult list =
         let family = "describe"
-
-        let payloadOf (c: ProjectorCase) : SpecPayload =
-            { Dialect = d.Identity.Id
-              Format = d.Identity.PayloadFormat
-              Body = c.Bytes
-              SpecHash = c.Hash }
+        let payloadOf = fixturePayload d
 
         match box d with
         | :? IModelDescription ->
@@ -1687,6 +1715,41 @@ module Conformance =
                       Codes.describeEmpty
                       ("a declining dialect described a non-empty description for: "
                        + String.concat ", " nonEmpty) ]
+
+    // ---- the readable body (the optional twelfth obligation, D54) ---------------
+
+    /// A dialect implementing the readable-body obligation must render every payload it projects,
+    /// the same way three times. No fixture pins a rendering: what a view of a body says is the
+    /// dialect's, for a person to read. A dialect that declines is reported with a passing check:
+    /// its bodies are shown as written.
+    let private renderChecks (d: IDialect<'Spec>) (cases: ProjectorCase list) : CheckResult list =
+        let family = "render"
+
+        match box d with
+        | :? IReadableBody ->
+            cases
+            |> List.collect (fun c ->
+                let payload = fixturePayload d c
+
+                match Seam.renderBody d payload with
+                | BodyAsWritten reason ->
+                    [ fail
+                          family
+                          c.Name
+                          Codes.renderFailed
+                          ("the dialect could not render a payload it projects: " + reason) ]
+                | first ->
+                    [ ok family c.Name Codes.renderFailed "the payload is rendered"
+                      (if [ 1..3 ] |> List.forall (fun _ -> Seam.renderBody d payload = first) then
+                           ok family c.Name Codes.renderNondeterministic "three renderings agree"
+                       else
+                           fail family c.Name Codes.renderNondeterministic "repeated renderings of one payload differ") ])
+        | _ ->
+            [ ok
+                  family
+                  "*"
+                  Codes.renderDeclined
+                  "the dialect declines the readable-body obligation (optional); its bodies are shown as written" ]
 
     // ---- remedies (the optional tenth obligation, D51) -------------------------
 
@@ -2018,6 +2081,7 @@ module Conformance =
         @ outputShape d
         @ (corpus.Outputs |> List.collect (runOutputCase d))
         @ describeChecks d corpus.Projector
+        @ renderChecks d corpus.Projector
         @ remedyShape d
         @ (corpus.Remedies |> List.collect (runRemedyCase d))
         @ routineShape d
@@ -2057,3 +2121,142 @@ module Conformance =
             + r.Case
             + ": "
             + r.Detail)
+
+    // ---- the recreate corpus (D54) ---------------------------------------------
+
+    let private recreateTag = "recreate-check"
+
+    let private encodeRecreateCase (c: RecreateCase) : JVal =
+        JObj
+            [ "name", JStr c.VectorName
+              "document", SpecificationDocument.encode c.VectorDocument
+              "host", RecreateHost.encodeInMemory c.VectorHost
+              "expect", c.VectorExpect ]
+
+    let private decodeRecreateCase (el: JVal) : Result<RecreateCase, string> =
+        res {
+            let! name = Decode.strField "name" el
+            let! document = Decode.getProp "document" el |> Result.bind SpecificationDocument.decode
+            let! host = Decode.getProp "host" el |> Result.bind RecreateHost.decodeInMemory
+            let! expect = Decode.getProp "expect" el
+
+            return
+                { VectorName = name
+                  VectorDocument = document
+                  VectorHost = host
+                  VectorExpect = expect }
+        }
+
+    let encodeRecreateCorpus (c: RecreateCorpus) : JVal =
+        JObj
+            [ "corpus", JStr recreateTag
+              "corpusVersion", JInt corpusVersion
+              "documentVersion", JStr c.ReadsDocumentVersion
+              "vectors", JArr(c.Cases |> List.map encodeRecreateCase) ]
+
+    let renderRecreateCorpus (c: RecreateCorpus) : string =
+        Wire.renderIndented (encodeRecreateCorpus c)
+
+    let parseRecreateCorpus (json: string) : Result<RecreateCorpus, string> =
+        Json.parse json
+        |> Result.bind (fun el ->
+            res {
+                let! tag = Decode.strField "corpus" el
+
+                let! () =
+                    if tag = recreateTag then
+                        Ok()
+                    else
+                        Error("not a " + recreateTag + " corpus ('" + tag + "')")
+
+                let! version = Decode.strField "documentVersion" el
+                let! cases = listField "vectors" decodeRecreateCase el
+
+                return
+                    { ReadsDocumentVersion = version
+                      Cases = cases }
+            })
+
+    /// Run the recreate corpus with the dialect bindings a host supplies by name. Per vector: every
+    /// dialect it holds resolves to a binding; the check returns the pinned result, the same way
+    /// three times; and the readable view carries the document's address and one requirement line
+    /// per host function. Across the corpus: the pinned document version is this build's, and the
+    /// vectors reach `recreatable`, `migrated` and every finding.
+    let runRecreateCorpus (bindings: string -> DialectBinding option) (corpus: RecreateCorpus) : CheckResult list =
+        let family = "recreate"
+        let canonical (v: JVal) = Canonical.write Rendering.CrossHost v
+
+        let runCase (c: RecreateCase) : CheckResult list * RecreateResult option =
+            match c.VectorHost.HeldDialects |> List.filter (bindings >> Option.isNone) with
+            | (_ :: _) as unknown ->
+                [ fail
+                      family
+                      c.VectorName
+                      Codes.recreateBindingUnknown
+                      ("no binding is supplied for " + String.concat ", " unknown) ],
+                None
+            | [] ->
+                let host = RecreateHost.inMemory bindings c.VectorHost
+                let first = Recreate.check host c.VectorDocument
+                let got = canonical (RecreateResult.encode first)
+                let pinned = canonical c.VectorExpect
+
+                let drift =
+                    if got = pinned then
+                        ok family c.VectorName Codes.recreateDrift "the check returns the pinned result"
+                    else
+                        fail family c.VectorName Codes.recreateDrift ("expected " + pinned + ", got " + got)
+
+                let determinism =
+                    if [ 1..3 ] |> List.forall (fun _ -> Recreate.check host c.VectorDocument = first) then
+                        ok family c.VectorName Codes.recreateNondeterministic "three checks agree"
+                    else
+                        fail family c.VectorName Codes.recreateNondeterministic "repeated checks of one vector differ"
+
+                let view =
+                    ReadableView.project (BodyAsWritten "the corpus renders no body") c.VectorDocument
+
+                let viewCheck =
+                    if
+                        view.Address = SpecificationDocument.address c.VectorDocument
+                        && List.length view.Requirements = List.length c.VectorDocument.HostFunctions
+                    then
+                        ok family c.VectorName Codes.recreateView "the view carries the address and every requirement"
+                    else
+                        fail
+                            family
+                            c.VectorName
+                            Codes.recreateView
+                            "the view does not carry the address or a requirement line per host function"
+
+                [ drift; determinism; viewCheck ], (if got = pinned then Some first else None)
+
+        let runs = corpus.Cases |> List.map runCase
+
+        let reached =
+            runs |> List.choose snd |> List.collect RecreateResult.codes |> List.distinct
+
+        let missing =
+            ("recreatable" :: "migrated" :: RecreateFinding.codes)
+            |> List.filter (fun code -> not (List.contains code reached))
+
+        let version =
+            if corpus.ReadsDocumentVersion = SpecificationDocument.documentVersion then
+                ok family "corpus" Codes.recreateCoverage "the corpus pins this build's document version"
+            else
+                fail
+                    family
+                    "corpus"
+                    Codes.recreateCoverage
+                    ("the corpus pins document version "
+                     + corpus.ReadsDocumentVersion
+                     + "; this build writes "
+                     + SpecificationDocument.documentVersion)
+
+        let coverage =
+            if List.isEmpty missing then
+                ok family "corpus" Codes.recreateCoverage "every result and every finding is reached"
+            else
+                fail family "corpus" Codes.recreateCoverage ("no vector reaches " + String.concat ", " missing)
+
+        (runs |> List.collect fst) @ [ version; coverage ]

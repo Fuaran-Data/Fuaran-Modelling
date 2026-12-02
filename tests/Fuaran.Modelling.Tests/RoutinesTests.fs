@@ -487,8 +487,9 @@ let rescoreTests =
 let seamTests =
     testList
         "Routines / the binding (seam 1.5)"
-        [ test "the seam is at 1.5, and the reference dialect declares its routines" {
-              Expect.equal (SeamVersion.encode SeamVersion.current) "1.5" "seam"
+        [ test "the seam carries routines from 1.5, and the reference dialect declares them" {
+              Expect.equal SeamVersion.current.Major 1 "a minor: the obligation is optional"
+              Expect.isGreaterThanOrEqual SeamVersion.current.Minor 5 "the seam carries it from 1.5"
 
               Expect.equal
                   (Seam.routines ReferenceDialect.dialect |> List.map (fun r -> r.Routine))

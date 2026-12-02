@@ -265,6 +265,22 @@ the reference dialect's gains a `routines` family and its catalogue a `share` qu
 corpus gains three vectors over a record that now registers one routine. The execution package is
 unchanged.
 
+The same draft then carries the recreate check and the readable view
+([D54](DECISIONS.md#d54--the-recreate-check-names-every-missing-piece-re-mints-through-the-dialect-and-records-a-format-migration-the-readable-view-is-a-projection-that-judges-nothing)),
+and it is additive: no existing record gains a field and no existing union gains a case. Everything is new:
+`Recreate.fs` with `RecreateFinding`, `RecreateResult`, `FormatMigration`, `FormatReading`,
+`DialectBinding`, `EvaluatorStanding`, `RecreateHost`, `HeldEvaluator`, `InMemoryHost`, `Portability` and
+their modules; `ReadableView.fs` with `ViewSection`, `BodyView` and `ReadableView`; and in the dialect-seam
+package `IReadableBody`, `Seam.recreating`, `Seam.renderBody`, `Seam.view`, `ReferenceDialect.readable` and
+`ReferenceDialect.recreateBinding`, the reference dialect implementing the new interface, `RecreateCase`,
+`RecreateCorpus`, the recreate corpus's codec and runner, and eight conformance codes. On the wire nothing
+moves: the document keeps version 1 and every member it had, and portability is derived rather than
+written. The surface guard is expected to read both packages' change as additive. It rides the draft on
+the reasoning above. The seam tag moves 1.5 → 1.6, a minor on D14's test: the twelfth obligation, the
+readable body, is a separate optional interface (D28), so every earlier dialect — the Compute dialect
+included, which declines it — keeps compiling and conforming. Both dialect corpora re-emit with the new tag
+and nothing else, and a fourth corpus, `recreate.json`, joins them. The execution package is unchanged.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

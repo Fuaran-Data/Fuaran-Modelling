@@ -1,0 +1,2627 @@
+{
+  "corpus": "recreate-check",
+  "corpusVersion": 1,
+  "documentVersion": "1",
+  "vectors": [
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "recreatable"
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "recreatable"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":true,\"response\":\"sales\",\"terms\":[{\"name\":\"price\"}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "0",
+          "specHash": "sha256:1b8fb67c4c2055b4f7d37bd43b3e2665d44e4b49def7529305c73b7ea9524598",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "migrated",
+        "body": "{\"intercept\":true,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "fromFormatVersion": "0",
+        "fromHash": "sha256:1b8fb67c4c2055b4f7d37bd43b3e2665d44e4b49def7529305c73b7ea9524598",
+        "toFormatVersion": "1",
+        "toHash": "sha256:f51f3a915c2bd3576fd77a14281ef38350f18a73cfd7049abaed1419c15bafb9"
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "migrated"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "2",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "documentVersionUnsupported",
+            "stated": "2",
+            "supported": "1"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "document-version-unsupported"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "dialectMissing",
+            "dialect": "reference-linear",
+            "version": "1.0"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "dialect-missing"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "seamSkew",
+            "dialect": "reference-linear",
+            "host": "1.6",
+            "targets": "2.0"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear/stale-seam"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "seam-skew"
+    },
+    {
+      "document": {
+        "body": "{\"model\":\"written for something else\"}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "0",
+          "specHash": "sha256:09c594f44c327314e99af17285cb8cbd8de42c1f13ceda3a1c0bdf36405a36bf",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "formatUnreadable",
+            "format": "reference-linear/v1",
+            "formatVersion": "0"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "format-unreadable"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "evaluatorOutOfRange",
+            "held": "2.1",
+            "package": "reference-evaluator",
+            "range": ">=1.0 <2.0"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [],
+            "version": "2.1"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "evaluator-out-of-range"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "hostFunctionAbsent",
+            "name": "seasonal-adjust",
+            "version": "2"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "host-function-absent"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "hostFunctionDiffers",
+            "field": "exactness",
+            "held": "approximate",
+            "name": "seasonal-adjust",
+            "stated": "exact",
+            "version": "2"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "approximate",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "host-function-differs"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "sourceAbsent",
+            "role": "sales"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ]
+      },
+      "name": "source-absent"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "sourceSchemaDiffers",
+            "held": "[{\"name\":\"week\",\"type\":\"date\"}]",
+            "role": "sales",
+            "stated": "[{\"name\":\"week\",\"type\":\"date\"},{\"name\":\"units\",\"type\":\"number\"}]"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "source-schema-differs"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "sourceVintageDiffers",
+            "held": "{\"$type\":\"vintageRef\",\"vintage\":\"2026-W02\"}",
+            "role": "sales",
+            "stated": "{\"$type\":\"vintageRef\",\"vintage\":\"2026-W01\"}"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W02"
+            }
+          }
+        ]
+      },
+      "name": "source-vintage-differs"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-26",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "referenceTableCorrupt",
+            "computed": "sha256:717db216e215f061c8e3523737cb8efc4134147a7b7cd862fc00eb47cb6d33e1",
+            "stated": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "table": "holidays"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "reference-table-corrupt"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "routineDefinitionDiffers",
+            "held": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+            "id": "additive-decomposition",
+            "stated": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "version": "2"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "routine-definition-differs"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "derivationBroken",
+            "id": "additive-decomposition",
+            "reached": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "registered": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+            "version": "2"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "derivation-broken"
+    },
+    {
+      "document": {
+        "body": "{\"intercept\":false,\"response\":\"sales\",\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"bound\":{\"lower\":0,\"upper\":1},\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2}},{\"name\":\"trend\",\"transform\":{\"$type\":\"identity\"}}]}",
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "kind": "modelSpecification",
+        "manifest": {
+          "createdAt": "2026-01-01T00:00:00Z",
+          "createdBy": "curator",
+          "dialect": "reference-linear",
+          "dialectVersion": "1.0",
+          "documentVersion": "1",
+          "evaluator": [
+            {
+              "package": "reference-evaluator",
+              "range": ">=1.0 <2.0"
+            }
+          ],
+          "format": "reference-linear/v1",
+          "formatVersion": "1",
+          "specHash": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "provenance": {
+          "explorationId": "x1",
+          "stateId": "s1"
+        },
+        "referenceTables": [
+          {
+            "columns": [
+              {
+                "name": "date",
+                "type": "date"
+              },
+              {
+                "name": "name",
+                "type": "text"
+              }
+            ],
+            "contentAddress": "sha256:a8c1513dc5a8076cf3bff1a287cb0039ddf3ddb7572462dd5aa536749db93028",
+            "name": "holidays",
+            "rows": [
+              [
+                "2026-12-25",
+                "a holiday"
+              ]
+            ]
+          }
+        ],
+        "routines": [
+          {
+            "outputs": [
+              {
+                "quantity": "share"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            },
+            "status": "validated",
+            "vectorSetHash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "rows": 52,
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "$type": "notRecreatable",
+        "findings": [
+          {
+            "$type": "specHashMismatch",
+            "reminted": "00000000",
+            "stated": "sha256:645632f1e9f957215f7b7df23019597ccb1a077a9e6df62aaac21a240f102021"
+          }
+        ]
+      },
+      "host": {
+        "derivations": [
+          {
+            "chain": [
+              {
+                "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+                "predecessor": {
+                  "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+                  "id": "additive-decomposition",
+                  "version": "1"
+                }
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+              "id": "additive-decomposition",
+              "version": "2"
+            }
+          }
+        ],
+        "dialects": [
+          "reference-linear/constant-hash"
+        ],
+        "evaluators": [
+          {
+            "package": "reference-evaluator",
+            "satisfies": [
+              ">=1.0 <2.0"
+            ],
+            "version": "1.4"
+          }
+        ],
+        "hostFunctions": [
+          {
+            "exactness": "exact",
+            "name": "seasonal-adjust",
+            "signature": "series -> series",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2"
+          }
+        ],
+        "sources": [
+          {
+            "role": "sales",
+            "schema": [
+              {
+                "name": "week",
+                "type": "date"
+              },
+              {
+                "name": "units",
+                "type": "number"
+              }
+            ],
+            "vintage": {
+              "$type": "vintageRef",
+              "vintage": "2026-W01"
+            }
+          }
+        ]
+      },
+      "name": "spec-hash-mismatch/mint-disagrees"
+    }
+  ]
+}

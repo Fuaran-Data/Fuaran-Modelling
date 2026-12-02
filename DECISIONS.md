@@ -1767,3 +1767,80 @@ criterion naming a routine and the routine ops sit beside the existing pins, whi
 outside this repository do not yet carry the citation and are recorded as follow-ups rather than built
 against an invented shape: the model-execution specification's output-snapshot family has no routine
 reference member, and the bridge's projection onto it (D49) carries a quantity's value and not its routine.
+
+## D54 — The recreate check names every missing piece, re-mints through the dialect, and records a format migration; the readable view is a projection that judges nothing
+
+A model specification document (D47) states what a model is and what it needs. Two questions follow for
+a person handed one, before anything is run: will it rebuild here with the same hash, and what does it
+do? Both are answered in this library and through the dialect seam, and neither is stored. Seven rulings
+shape them.
+
+**The check is pure over ports, so a host brings its own environment.** `Recreate.check` takes a
+`RecreateHost`: the dialects it holds (`DialectOf`, each a `DialectBinding` — the seam's answers as data,
+which `Seam.recreating` builds from any dialect), its evaluators (`EvaluatorOf`), its host-function
+registry (`HostFunctionOf`), its source resolution by role (`SourceOf`) and the derivation chains it can
+replay (`DerivationsOf`; `Recreate.derivationsFrom` reads one from a decision record). The library reads no
+file, no clock and no network. `InMemoryHost` with `RecreateHost.inMemory` is the reference implementation
+of every port and the shape the corpus states a host in. The host-function registry is a port rather than
+a dependency because the substrate's own host-function registration had not shipped when this was built:
+the port asks only what a registry must answer (what is registered under a name and version, with its
+signature, exactness class and vector-set hash), so the finding cases are fixed now and a real registry
+binds the port without changing them.
+
+**The answer is `Recreatable`, `Migrated` or `NotRecreatable`, and never "partly".** Fourteen findings,
+one per piece, each naming the piece and the two values that disagreed (a held value is absent where the
+host holds nothing): `DocumentVersionUnsupported`, `DialectMissing`, `SeamSkew`, `FormatUnreadable`,
+`EvaluatorOutOfRange`, `HostFunctionAbsent`, `HostFunctionDiffers`, `SourceAbsent`, `SourceSchemaDiffers`,
+`SourceVintageDiffers`, `ReferenceTableCorrupt`, `RoutineDefinitionDiffers`, `DerivationBroken` and
+`SpecHashMismatch`. A document that fails one is not recreatable here; there is no score and no
+"mostly".
+
+**The order is eight steps, and a failing step does not report its consequences.** The
+document version; the dialect, its seam and the format it reads; the evaluator ranges; each host function;
+each source by role, schema then vintage; each reference table re-addressed; each routine's definition and
+its derivation chain; the spec hash. Findings are reported in that order, all of them. Three gates keep a
+removed or altered piece reported by the one finding that names it: an unsupported document version ends
+the check, since none of its members can be trusted to mean what this reader means; a missing dialect, or
+one targeting a seam this host does not implement, is asked nothing further (no format, routine or mint
+finding follows from it); and a body the dialect cannot read is not minted. Within a routine, a definition
+that differs is not also reported as a broken derivation.
+
+**The check may recompute a hash, and it is the one place this library does.** The execution
+specification's rule that nobody checks a hash they were handed binds an executor, which must take the
+submitter's word. The party running this check is the minter's successor — about to depend on the model,
+re-deriving what it will depend on — and it recomputes through the same dialect `Mint` the minter used,
+over the body the document carries. The body is still read only through the dialect: the manager never
+parses it. Reference-table addresses are the manager's own (D47) and are re-minted by the manager.
+
+**A format migration is recorded, never reported as a match.** A body is read through the dialect's own
+importer and projector — obligation 4 is already "the migration path" — and the dialect's description of
+the projection names the format version it now writes. Where that is the version the document states, the
+body is read as written and its hash re-minted; where it is another, the result is `Migrated` with both
+format versions, the old hash, the new hash and the body as the current format writes it. The old hash is
+still re-minted over the old body, so a migration of a corrupt document is a `SpecHashMismatch`, not a
+migration. A body that does not import, imports with residue (a migration that drops something is not
+one) or does not project is `FormatUnreadable`. No new seam member is needed for any of this.
+
+**Portability is derived, not stored.** `Portability.ofDocument` reads the document's host-function
+requirements: `Portable`, or `RequiresHostFunctions` naming each as `name@version`. A stored member would
+be a second statement of what `hostFunctions` already says, free to disagree with it, and would move every
+document's bytes for nothing; derived, the claim is on the document by construction, the readable view
+prints it, and the check holds it to account (a portable document needs no registry at all).
+
+**The readable view is a projection, judges nothing, and its body is the dialect's.** `ReadableView.project`
+writes the content address in the header, one line per host-function requirement immediately after it,
+then the manifest, the portability claim, the body, the functions, host functions, sources, reference
+tables, routines, criteria and provenance, as titled sections of lines. It carries no verdict, no score and
+nothing the document does not say, and it is recomputed rather than stored. The body is rendered by the
+optional twelfth seam obligation, `IReadableBody.Render : SpecPayload -> Result<ViewSection list, string>`:
+it reads the projected payload, as `IModelDescription` does, because a description has nothing of the body
+to render. Where the dialect declines it, cannot run, or cannot read the body, the view shows the body as
+written beside the reason. The seam tag moves 1.5 → 1.6, a minor on D14's test, by D28's construction: a
+separate interface, so every earlier dialect keeps compiling and conforming. The reference dialect binds
+it trivially; the Compute dialect declines it.
+
+The conformance corpus `conformance/recreate.json` carries one vector per finding, a recreatable document
+and a migration, run against the reference dialect, a stale-seam mutant and the `ConstantHash` mutant (the
+dialect whose `Mint` disagrees). The dialect corpus gains the readable-body checks
+(`DIALECT-RENDER-DECLINED`, `-FAILED`, `-NONDETERMINISTIC`) and re-emits with the new seam tag. Nothing on
+the document's wire moves: the document version stays 1 and no member is added.

@@ -498,6 +498,59 @@ fixtures for a dialect that declares none fails `DIALECT-ROUTINE-UNDECLARED`, an
 `StrayRoutineOutput` mutant fails `DIALECT-ROUTINE-DRIFT`. Add the interface and raise `TargetsSeam` to
 1.5.
 
+## Optional obligation — readable body (seam 1.6)
+
+A model specification document is wire. Its readable view (D54) is the same document for a person:
+the content address in the header, every host function a host must register flagged in the first
+lines, then the manifest, the portability claim, the body, the sources, the reference tables, the
+routines, the criteria and the provenance. The view is a projection, recomputed from the document and
+never stored, and it carries no judgement. The manager writes every part of it except the body, which
+only the dialect that wrote it can show, through a sixth optional interface:
+
+```fsharp
+type IReadableBody =
+    abstract Render: payload: SpecPayload -> Result<ViewSection list, string>
+```
+
+`Render` reads a payload your projector produced and returns titled sections of lines that say what
+the body says: terms, transforms, bounds, whatever your model class holds. State; do not assess. A
+body you cannot read is refused with the reason, and the view then shows it as written beside that
+reason. `Seam.view myDialect document` assembles the whole view, and `ReadableView.toText` writes it
+out.
+
+The reference dialect binds the obligation trivially: it reads its body back through its own
+importer and states the response, the intercept and one line per term.
+
+**If your dialect predates seam 1.6**, nothing changes for it: views of its documents show its bodies
+as written, and the conformance harness reports a passing `DIALECT-RENDER-DECLINED`. A dialect that
+implements it is checked over every projector fixture's payload: rendered at all
+(`DIALECT-RENDER-FAILED`) and the same way three times (`DIALECT-RENDER-NONDETERMINISTIC`). Add the
+interface and raise `TargetsSeam` to 1.6.
+
+### What the recreate check asks of your dialect
+
+The recreate check (D54) answers whether a document rebuilds on a given host with the same hash. It
+asks every dialect the same things through `Seam.recreating`, and every one of them is an obligation
+you already meet:
+
+- **your identity and seam** — a host holding no dialect under the document's id reports
+  `dialectMissing`, and one whose dialect targets a seam it does not implement reports `seamSkew`;
+- **your importer and projector, as the reader of an old body** — the body is imported with no
+  residue and projected again, and your `Describe` of that projection names the format version you now
+  write. Where it is the version the document states, the body is read as written; where it is
+  another, the projection is a **migration**: recorded with both format versions and both hashes, and
+  a new spec hash, never reported as a match. A body that does not import, imports with residue, or
+  does not project is `formatUnreadable`;
+- **your `Mint`**, over the body as the document carries it, which must be the document's spec hash
+  (`specHashMismatch` otherwise — the `ConstantHash` mutant is the corpus's dialect whose `Mint`
+  disagrees);
+- **your routine catalogue** — each routine the document names must be bound under the same
+  definition hash (`routineDefinitionDiffers`), and where the host can replay the routine's derivation
+  chain, your `ApplyDerivation` must reach that hash link by link (`derivationBroken`).
+
+So an importer that reads your own older formats is what makes your documents migrate rather than go
+unreadable.
+
 ## Seam versioning
 
 ```fsharp
@@ -547,6 +600,7 @@ every refusal; the dialect restates none of them. Each obligation, read against 
 | Model description | declined at seam 1.3 (D47), and conforming. What it would add is the pipeline's sources by role, its host references as requirements and its format version — again a change to the dialect, not to the seam. |
 | Remedy catalogue | declined at seam 1.4 (D51), and conforming. A branch a hard criterion killed then stays killed. |
 | Routine catalogue | declined at seam 1.5 (D53), and conforming. Its snapshots cite no routine; a post-fit computation over Compute's fit result would be declared, bound and registered here — a change to the dialect, not to the seam. |
+| Readable body | declined at seam 1.6 (D54), and conforming. A view of its documents shows the pipeline body as written; rendering it would state the pipeline's stages line by line — a change to the dialect, not to the seam. |
 
 Three things it shows that the reference dialect cannot.
 
@@ -612,5 +666,9 @@ expected is the least examined kind of evidence.
       with a definition hash minted over its definition, outputs declared in the output catalogue, the
       binding deterministic, a derivation reproducing the new version's hash, and a refusal pinned as
       well as a run.
+- [ ] A readable body declared or deliberately declined — and if declared, every projected payload
+      rendered, deterministically, stating what the body says and judging nothing.
+- [ ] Your importer reads the older payload formats you still want recreatable, so their documents
+      migrate rather than go unreadable.
 - [ ] Corpus authored, every family populated, every vocabulary term covered.
 - [ ] Harness seen to go red before it was trusted to go green.

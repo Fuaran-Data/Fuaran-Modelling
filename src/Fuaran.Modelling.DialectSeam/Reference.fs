@@ -840,9 +840,45 @@ module ReferenceDialect =
                 { ModelDescription.empty with
                     FormatVersion = Some formatVersion }
 
+    // ---- the readable body (the optional twelfth obligation, D54) ------------
+
+    /// The trivial binding: the body read back through the importer and stated line by line —
+    /// the response, the intercept, and each term with its transform and bound. A payload in
+    /// another format, or a body that does not import, is refused.
+    let readable (payload: SpecPayload) : Result<ViewSection list, string> =
+        if payload.Format <> payloadFormat then
+            Error("the payload is in '" + payload.Format + "', not '" + payloadFormat + "'")
+        else
+            match import payload.Body with
+            | Error f -> Error(ImportFailure.describe f)
+            | Ok o ->
+                let s = o.Spec
+
+                let term (t: Term) =
+                    "term "
+                    + t.Name
+                    + ": "
+                    + (match t.Transform with
+                       | Identity -> "identity"
+                       | Log -> "log"
+                       | Lag periods -> "lag " + string periods)
+                    + (t.Bound
+                       |> Option.map (fun b -> sprintf ", bound [%g, %g]" b.Lower b.Upper)
+                       |> Option.defaultValue "")
+
+                Ok
+                    [ { Title = "Linear form"
+                        Lines =
+                          [ "response " + s.Response
+                            (if s.Intercept then
+                                 "with an intercept"
+                             else
+                                 "without an intercept") ]
+                          @ (s.Terms |> List.map term) } ]
+
     // ---- the dialect ---------------------------------------------------------
 
-    /// One object implementing the required interface and four of the optional ones.
+    /// One object implementing the required interface and five of the optional ones.
     ///
     /// A dialect that has nothing to say across siblings, or reads no outputs, simply omits the
     /// interface — that is what "optional" means here, and `Seam.invariants` and
@@ -883,7 +919,10 @@ module ReferenceDialect =
           interface IRoutineCatalogue with
               member _.Routines = routines
               member _.Run routine artifact = routineFn routine artifact
-              member _.ApplyDerivation predecessor payload = applyDerivation predecessor payload }
+              member _.ApplyDerivation predecessor payload = applyDerivation predecessor payload
+
+          interface IReadableBody with
+              member _.Render payload = readable payload }
 
     let private build ident importFn projectFn mintFn packFn invariantFns =
         buildWith runRoutine describe snapshot ident importFn projectFn mintFn packFn invariantFns
@@ -996,3 +1035,14 @@ module ReferenceDialect =
                         { Quantities = s.Quantities @ (own.Quantities |> List.filter (fun q -> q.Name = "estimate")) }))
 
             buildWith stray describe snapshot identity import project mint applyPack invariants
+
+    /// The reference dialect and two of its mutants as the recreate check holds them, by the
+    /// names the recreate corpus uses: `reference-linear` itself, `reference-linear/stale-seam`
+    /// (targets a seam this build does not implement) and `reference-linear/constant-hash` (a
+    /// `Mint` that disagrees with every spec hash). Any other name is held as nothing.
+    let recreateBinding (name: string) : DialectBinding option =
+        match name with
+        | "reference-linear" -> Some(Seam.recreating dialect)
+        | "reference-linear/stale-seam" -> Some(Seam.recreating (mutant StaleSeam))
+        | "reference-linear/constant-hash" -> Some(Seam.recreating (mutant ConstantHash))
+        | _ -> None

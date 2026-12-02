@@ -23,12 +23,14 @@ open Fuaran.Modelling
 //    5. default gate vocabulary, on the generic (name, threshold, direction) triple
 //    6. a pack schema        priors / calibration / hierarchy bundles
 //
-//  and may supply four more, each optional and each its own interface:
+//  and may supply six more, each optional and each its own interface:
 //
 //    7. invariant comparators  over sibling states                 (seam 1.1)
 //    8. output projection      a quantity catalogue and a snapshot (seam 1.2)
 //    9. model description      what a body needs, for its document (seam 1.3)
 //   10. remedy catalogue       failure patterns to typed moves     (seam 1.4)
+//   11. routine catalogue      post-fit routines and their binding (seam 1.5)
+//   12. readable body          the body as lines a person reads    (seam 1.6)
 //
 //  The seam is a PUBLIC extension point: dialects are written by people who did
 //  not write this library and cannot be asked to change it. So the contract is
@@ -61,6 +63,11 @@ module SeamVersion =
 
     /// The seam version this library implements.
     ///
+    /// 1.6 added the OPTIONAL readable-body obligation (`IReadableBody`, D54): a dialect renders a
+    /// body it wrote as lines a person reads, for the document's readable view. Minor on the same
+    /// test and by the same construction as 1.1 to 1.5 before it: a dialect that does not render
+    /// keeps compiling and conforming, and its bodies are shown as written.
+    ///
     /// 1.5 refined output projection with the OPTIONAL routine-catalogue obligation
     /// (`IRoutineCatalogue`, D53): a dialect declares its post-fit routines and binds each to an
     /// implementation. Minor on the same test and by the same construction as 1.1 to 1.4 before
@@ -82,7 +89,7 @@ module SeamVersion =
     /// separate interface rather than by a member on `IDialect`. Adding a member there would
     /// have stopped every existing dialect compiling, which is a MAJOR change however small the
     /// member.
-    let current: SeamVersion = { Major = 1; Minor = 5 }
+    let current: SeamVersion = { Major = 1; Minor = 6 }
 
     let encode (v: SeamVersion) : string = string v.Major + "." + string v.Minor
 
@@ -502,6 +509,23 @@ type IRoutineCatalogue =
     /// result has. A refusal says why the payload could not be applied.
     abstract ApplyDerivation: predecessor: RoutineRef -> payload: string -> Result<string, string>
 
+/// The OPTIONAL twelfth obligation, added at seam 1.6: the readable body (D54).
+///
+/// A document's readable view is the manager's projection — the manifest, the sources, the
+/// routines, the criteria and the provenance — but its body is opaque to the manager, so only the
+/// dialect that wrote it can show what it says. The dialect renders it as titled sections of lines,
+/// stating what the body says and judging nothing.
+///
+/// Optional, and carried by a separate interface, on the pattern the seventh set (D28, D14's only
+/// test): a dialect written against an earlier minor does not implement it and keeps conforming,
+/// and a view of its bodies shows them as written. Not generic in `'Spec`: it reads the projected
+/// payload, as `IModelDescription` does.
+type IReadableBody =
+
+    /// Render a projected payload as titled sections of lines. Deterministic in the payload's
+    /// bytes. A refusal says why the body could not be read.
+    abstract Render: payload: SpecPayload -> Result<ViewSection list, string>
+
 /// Seam-level operations over any dialect.
 [<RequireQualifiedAccess>]
 module Seam =
@@ -804,3 +828,96 @@ module Seam =
             match describe d s.Payload with
             | Error reason -> Error [ DescriptionUnavailable reason ]
             | Ok description -> SpecificationDocument.write e (request description)
+
+    // ---- the recreate check and the readable view (D54) ------------------------
+
+    /// The payload a document carries, as the dialect that wrote it projected it.
+    let private payloadOf (doc: SpecificationDocument) : SpecPayload =
+        { Dialect = doc.Manifest.Dialect
+          Format = doc.Manifest.Format
+          Body = doc.Body
+          SpecHash = doc.Manifest.SpecHash }
+
+    /// A dialect as the recreate check asks it (`Recreate.check`): its identity and seam, its
+    /// minting rule, its routine bindings, and how it reads a body written under a stated format
+    /// version.
+    ///
+    /// A body is read through the dialect's own importer and projector, which is the migration
+    /// path the importer already is (obligation 4): imported with no residue and projected again,
+    /// it is read AS WRITTEN where the dialect describes the projection in the stated format
+    /// version, and BY MIGRATION, as the projection, where it describes another. A body that does
+    /// not import, imports with residue or does not project cannot be read.
+    let recreating (d: IDialect<'Spec>) : DialectBinding =
+        let ident = d.Identity
+
+        let read (stated: string option) (body: string) : FormatReading =
+            match d.Import body with
+            | Error f -> CannotRead(ImportFailure.describe f)
+            | Ok o when not (List.isEmpty o.Residue) ->
+                CannotRead(
+                    "the body imports with residue at "
+                    + (o.Residue |> List.map (fun r -> r.Path) |> String.concat ", ")
+                )
+            | Ok o ->
+                match d.Project o.Spec with
+                | Error findings ->
+                    CannotRead(
+                        "the body does not project: "
+                        + (findings |> List.map (fun f -> f.Code) |> String.concat ", ")
+                    )
+                | Ok projected ->
+                    let current =
+                        match describe d projected with
+                        | Ok m -> m.FormatVersion
+                        | Error _ -> None
+
+                    if current = stated then
+                        ReadsAsWritten
+                    else
+                        ReadsByMigration(projected.Body, current)
+
+        let applyDerivation (predecessor: RoutineRef) (payload: string) =
+            match box d with
+            | :? IRoutineCatalogue as c -> c.ApplyDerivation predecessor payload
+            | _ -> Error("dialect '" + ident.Id + "' declares no routines (seam 1.5, optional)")
+
+        { BindingId = ident.Id
+          BindingVersion = ident.Version
+          BindingFormat = ident.PayloadFormat
+          SeamTargeted = SeamVersion.encode ident.TargetsSeam
+          SeamHosted = SeamVersion.encode SeamVersion.current
+          SeamCompatible = Result.isOk (check d)
+          Read = read
+          Mint = d.Mint
+          RoutineDefinition =
+            fun id version ->
+                routines d
+                |> List.tryFind (fun x -> x.Routine.Id = id && x.Routine.Version = version)
+                |> Option.map (fun x -> x.Routine.DefinitionHash)
+          ApplyDerivation = applyDerivation }
+
+    /// The body of a payload as a view shows it: the dialect's rendering, refusing first on a
+    /// payload this dialect did not write and on seam skew; as written where the dialect declines
+    /// the obligation or cannot read the body, with the reason.
+    let renderBody (d: IDialect<'Spec>) (payload: SpecPayload) : BodyView =
+        if payload.Dialect <> d.Identity.Id || payload.Format <> d.Identity.PayloadFormat then
+            BodyAsWritten("the body is not in dialect '" + d.Identity.Id + "''s format")
+        else
+            match check d with
+            | Error skew -> BodyAsWritten(SeamRefusal.describe skew)
+            | Ok() ->
+                match box d with
+                | :? IReadableBody as r ->
+                    match r.Render payload with
+                    | Ok sections -> BodyRendered sections
+                    | Error reason -> BodyAsWritten reason
+                | _ ->
+                    BodyAsWritten(
+                        "dialect '"
+                        + d.Identity.Id
+                        + "' renders no view of its bodies (seam 1.6, optional)"
+                    )
+
+    /// A document's readable view, its body rendered through this dialect.
+    let view (d: IDialect<'Spec>) (doc: SpecificationDocument) : ReadableView =
+        ReadableView.project (renderBody d (payloadOf doc)) doc

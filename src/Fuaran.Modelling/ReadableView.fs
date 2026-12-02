@@ -46,9 +46,8 @@ module ReadableView =
 
     let private label (h: HostReference) = h.Host + "@" + h.HostVersion
 
-    let private requirement (h: HostRequirement) =
-        "requires host function "
-        + label h.Reference
+    let private hostLine (h: HostRequirement) =
+        label h.Reference
         + ": signature "
         + h.Signature
         + ", exactness "
@@ -127,17 +126,6 @@ module ReadableView =
             d.Functions
             |> List.map (fun f -> f.Function + " " + f.Version + ": " + f.Definition)
 
-        let hosts =
-            d.HostFunctions
-            |> List.map (fun h ->
-                label h.Reference
-                + ": signature "
-                + h.Signature
-                + ", exactness "
-                + h.Exactness
-                + ", vector set "
-                + h.VectorSetHash)
-
         let sources =
             d.Sources
             |> List.collect (fun s ->
@@ -181,14 +169,14 @@ module ReadableView =
                     |> List.map (fun x -> x.Id + ": " + canonical (Wire.encodeCriterion x)))
 
         { Address = SpecificationDocument.address d
-          Requirements = d.HostFunctions |> List.map requirement
+          Requirements = d.HostFunctions |> List.map (fun h -> "requires host function " + hostLine h)
           Sections =
             [ manifest d.Manifest
               { Title = "Portability"
                 Lines = [ Portability.describe (Portability.ofDocument d) ] } ]
             @ body b d.Body
             @ section "Functions" functions
-            @ section "Host functions" hosts
+            @ section "Host functions" (d.HostFunctions |> List.map hostLine)
             @ section "Sources" sources
             @ section "Reference tables" tables
             @ section "Routines" routines

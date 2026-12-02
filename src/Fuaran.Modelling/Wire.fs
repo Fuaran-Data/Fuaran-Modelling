@@ -699,6 +699,323 @@ module Wire =
                           "gateUnitMismatch" ]
         }
 
+    // ---- the guided-modelling record (D52) -----------------------------------
+    //
+    // Every key here is new, and every list or option is emitted only when populated, so a
+    // record that carries no mandate, card or answer encodes to the bytes it always did.
+
+    let encodeTurn (t: Turn) : JVal =
+        match t.Cause with
+        | Instructed -> JObj [ "turnId", JStr t.TurnId; "cause", JStr "instructed" ]
+        | ProposedByAgent reason ->
+            JObj
+                [ "turnId", JStr t.TurnId
+                  "cause", JStr "proposedByAgent"
+                  "reason", JStr reason ]
+
+    let decodeTurn (el: JVal) : Result<Turn, string> =
+        res {
+            let! id = Decode.strField "turnId" el
+            let! cause = Decode.strField "cause" el
+
+            match cause with
+            | "instructed" -> return { TurnId = id; Cause = Instructed }
+            | "proposedByAgent" ->
+                let! reason = Decode.strField "reason" el
+
+                return
+                    { TurnId = id
+                      Cause = ProposedByAgent reason }
+            | other -> return! unknownTag "turn cause" other [ "instructed"; "proposedByAgent" ]
+        }
+
+    let private encodeScope (s: GrantScope) : JVal =
+        match s with
+        | WholeRecord -> Canonical.typed "wholeRecord" []
+        | Within ids -> Canonical.typed "within" [ "states", JArr(ids |> List.map JStr) ]
+
+    let private decodeScope (el: JVal) : Result<GrantScope, string> =
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "wholeRecord" -> return WholeRecord
+            | "within" ->
+                let! ids = listField "states" Decode.asString el
+                return Within ids
+            | other -> return! unknownTag "grant scope" other [ "wholeRecord"; "within" ]
+        }
+
+    let private encodeExpiry (x: GrantExpiry) : JVal =
+        match x with
+        | WhenSpent -> Canonical.typed "whenSpent" []
+        | AtInstant at -> Canonical.typed "atInstant" [ "at", JStr at ]
+        | AtNextCard -> Canonical.typed "atNextCard" []
+
+    let private decodeExpiry (el: JVal) : Result<GrantExpiry, string> =
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "whenSpent" -> return WhenSpent
+            | "atInstant" ->
+                let! at = Decode.strField "at" el
+                return AtInstant at
+            | "atNextCard" -> return AtNextCard
+            | other -> return! unknownTag "grant expiry" other [ "whenSpent"; "atInstant"; "atNextCard" ]
+        }
+
+    let private decodeAct (el: JVal) : Result<GrantAct, string> =
+        Decode.asString el |> Result.bind GrantAct.tryParse
+
+    let encodeMandate (m: MandateRecord) : JVal =
+        let terms =
+            match m.Terms with
+            | Run -> Canonical.typed "run" []
+            | Grant t ->
+                Canonical.typed
+                    "grant"
+                    ([ "kind", JStr t.Kind
+                       "scope", encodeScope t.Scope
+                       "acts", JArr(t.Acts |> List.map (GrantAct.encode >> JStr))
+                       "budget", JObj [ "fits", JInt t.Budget.Fits; "computeClass", JStr t.Budget.ComputeClass ]
+                       "expiry", encodeExpiry t.Expiry ]
+                     @ optKey "confirmation" t.Confirmation)
+
+        JObj
+            [ "mandateId", JStr m.MandateId
+              "turn", encodeTurn m.Turn
+              "terms", terms
+              "issuedBy", JStr m.IssuedBy
+              "issuedAt", JStr m.IssuedAt ]
+
+    let decodeMandate (el: JVal) : Result<MandateRecord, string> =
+        res {
+            let! id = Decode.strField "mandateId" el
+            let! turnEl = Decode.getProp "turn" el
+            let! turn = decodeTurn turnEl
+            let! termsEl = Decode.getProp "terms" el
+            let! tag = tagOf termsEl
+
+            let! terms =
+                match tag with
+                | "run" -> Ok Run
+                | "grant" ->
+                    res {
+                        let! kind = Decode.strField "kind" termsEl
+                        let! scopeEl = Decode.getProp "scope" termsEl
+                        let! scope = decodeScope scopeEl
+                        let! acts = listField "acts" decodeAct termsEl
+                        let! budgetEl = Decode.getProp "budget" termsEl
+                        let! fits = Decode.getProp "fits" budgetEl |> Result.bind Decode.asInt
+                        let! computeClass = Decode.strField "computeClass" budgetEl
+                        let! expiryEl = Decode.getProp "expiry" termsEl
+                        let! expiry = decodeExpiry expiryEl
+                        let! confirmation = optStrField "confirmation" termsEl
+
+                        return
+                            Grant
+                                { Kind = kind
+                                  Scope = scope
+                                  Acts = acts
+                                  Budget =
+                                    { Fits = fits
+                                      ComputeClass = computeClass }
+                                  Expiry = expiry
+                                  Confirmation = confirmation }
+                    }
+                | other -> unknownTag "mandate terms" other [ "run"; "grant" ]
+
+            let! issuedBy = Decode.strField "issuedBy" el
+            let! issuedAt = Decode.strField "issuedAt" el
+
+            return
+                { MandateId = id
+                  Turn = turn
+                  Terms = terms
+                  IssuedBy = issuedBy
+                  IssuedAt = issuedAt }
+        }
+
+    let private encodeChoice (c: CardChoice) : JVal =
+        match c with
+        | TakeBranch id -> Canonical.typed "takeBranch" [ "stateId", JStr id ]
+        | PruneBranch(id, kind) ->
+            Canonical.typed "pruneBranch" [ "stateId", JStr id; "prune", JStr(PruneKind.encode kind) ]
+        | TakeAction action -> Canonical.typed "takeAction" [ "action", JStr action ]
+
+    let private decodeChoice (el: JVal) : Result<CardChoice, string> =
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "takeBranch" ->
+                let! id = Decode.strField "stateId" el
+                return TakeBranch id
+            | "pruneBranch" ->
+                let! id = Decode.strField "stateId" el
+                let! kind = Decode.strField "prune" el |> Result.bind PruneKind.tryParse
+                return PruneBranch(id, kind)
+            | "takeAction" ->
+                let! action = Decode.strField "action" el
+                return TakeAction action
+            | other -> return! unknownTag "card choice" other [ "takeBranch"; "pruneBranch"; "takeAction" ]
+        }
+
+    let private encodeOption (o: CardOption) : JVal =
+        JObj(
+            [ "optionId", JStr o.OptionId; "choice", encodeChoice o.Choice ]
+            @ (match o.Scorecard with
+               | Some key -> [ "scorecard", encodeCompositeKey key ]
+               | None -> [])
+            @ optKey "cost" o.Cost
+        )
+
+    let private decodeOption (el: JVal) : Result<CardOption, string> =
+        res {
+            let! id = Decode.strField "optionId" el
+            let! choiceEl = Decode.getProp "choice" el
+            let! choice = decodeChoice choiceEl
+            let! scorecard = optField "scorecard" decodeCompositeKey el
+            let! cost = optStrField "cost" el
+
+            return
+                { OptionId = id
+                  Choice = choice
+                  Scorecard = scorecard
+                  Cost = cost }
+        }
+
+    let encodeCard (c: DecisionCard) : JVal =
+        JObj(
+            [ "cardId", JStr c.CardId; "kind", JStr c.Kind; "question", JStr c.Question ]
+            @ optKey "about" c.About
+            @ [ "options", JArr(c.Options |> List.map encodeOption) ]
+            @ optKey "recommendation" c.Recommendation
+            @ [ "reasoning", JStr c.Reasoning ]
+            @ optListKey "notTried" JStr c.NotTried
+            @ [ "posedBy", JStr c.PosedBy; "posedAt", JStr c.PosedAt ]
+        )
+
+    let decodeCard (el: JVal) : Result<DecisionCard, string> =
+        res {
+            let! id = Decode.strField "cardId" el
+            let! kind = Decode.strField "kind" el
+            let! question = Decode.strField "question" el
+            let! about = optStrField "about" el
+            let! options = listField "options" decodeOption el
+            let! recommendation = optStrField "recommendation" el
+            let! reasoning = Decode.strField "reasoning" el
+            let! notTried = optListField "notTried" Decode.asString el
+            let! posedBy = Decode.strField "posedBy" el
+            let! posedAt = Decode.strField "posedAt" el
+
+            return
+                { CardId = id
+                  Kind = kind
+                  Question = question
+                  About = about
+                  Options = options
+                  Recommendation = recommendation
+                  Reasoning = reasoning
+                  NotTried = notTried
+                  PosedBy = posedBy
+                  PosedAt = posedAt }
+        }
+
+    let encodeAnswer (a: CardAnswer) : JVal =
+        JObj(
+            [ "cardId", JStr a.CardId
+              "chosen", JStr a.Chosen
+              "reason", JStr a.Reason
+              "answeredBy", JStr a.AnsweredBy
+              "answeredAt", JStr a.AnsweredAt ]
+            @ optKey "batch" a.Batch
+        )
+
+    let decodeAnswer (el: JVal) : Result<CardAnswer, string> =
+        res {
+            let! id = Decode.strField "cardId" el
+            let! chosen = Decode.strField "chosen" el
+            let! reason = Decode.strField "reason" el
+            let! answeredBy = Decode.strField "answeredBy" el
+            let! answeredAt = Decode.strField "answeredAt" el
+            let! batch = optStrField "batch" el
+
+            return
+                { CardAnswer.CardId = id
+                  Chosen = chosen
+                  Reason = reason
+                  AnsweredBy = answeredBy
+                  AnsweredAt = answeredAt
+                  Batch = batch }
+        }
+
+    let private encodeAttribution (a: Attribution) : JVal =
+        JObj(
+            [ "mandate", JStr a.Mandate; "opKind", JStr a.OpKind ]
+            @ optKey "subject" a.Subject
+            @ optKey "move" a.Move
+        )
+
+    let private decodeAttribution (el: JVal) : Result<Attribution, string> =
+        res {
+            let! mandate = Decode.strField "mandate" el
+            let! opKind = Decode.strField "opKind" el
+            let! subject = optStrField "subject" el
+            let! move = optStrField "move" el
+
+            return
+                { Mandate = mandate
+                  OpKind = opKind
+                  Subject = subject
+                  Move = move }
+        }
+
+    let encodeGrantBreach (b: GrantBreach) : JVal =
+        match b with
+        | OutOfScope id -> Canonical.typed "outOfScope" [ "stateId", JStr id ]
+        | MoveUnnamed -> Canonical.typed "moveUnnamed" []
+        | NotGranted act -> Canonical.typed "notGranted" [ "act", JStr(GrantAct.encode act) ]
+        | BudgetSpent fits -> Canonical.typed "budgetSpent" [ "fits", JInt fits ]
+        | EndedAtCard -> Canonical.typed "endedAtCard" []
+        | GrantBreach.Lapsed at -> Canonical.typed "lapsed" [ "at", JStr at ]
+        | NestedMandate -> Canonical.typed "nestedMandate" []
+
+    let decodeGrantBreach (el: JVal) : Result<GrantBreach, string> =
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "outOfScope" ->
+                let! id = Decode.strField "stateId" el
+                return OutOfScope id
+            | "moveUnnamed" -> return MoveUnnamed
+            | "notGranted" ->
+                let! act = Decode.getProp "act" el |> Result.bind decodeAct
+                return NotGranted act
+            | "budgetSpent" ->
+                let! fits = Decode.getProp "fits" el |> Result.bind Decode.asInt
+                return BudgetSpent fits
+            | "endedAtCard" -> return EndedAtCard
+            | "lapsed" ->
+                let! at = Decode.strField "at" el
+                return GrantBreach.Lapsed at
+            | "nestedMandate" -> return NestedMandate
+            | other ->
+                return!
+                    unknownTag
+                        "grant breach"
+                        other
+                        [ "outOfScope"
+                          "moveUnnamed"
+                          "notGranted"
+                          "budgetSpent"
+                          "endedAtCard"
+                          "lapsed"
+                          "nestedMandate" ]
+        }
+
     let encodeRejection (r: Rejection) : JVal =
         match r with
         | NotSeeded -> Canonical.typed "notSeeded" []
@@ -726,6 +1043,19 @@ module Wire =
             Canonical.typed
                 "remedyMisdirected"
                 ([ "stateId", JStr id; "targets", JStr targets ] @ optKey "killedBy" killedBy)
+        | UnknownMandate id -> Canonical.typed "unknownMandate" [ "mandateId", JStr id ]
+        | DuplicateMandate id -> Canonical.typed "duplicateMandate" [ "mandateId", JStr id ]
+        | NeverDelegable(act, id) ->
+            Canonical.typed "neverDelegable" [ "act", JStr(FloorAct.encode act); "mandateId", JStr id ]
+        | OutsideGrant(id, breach) ->
+            Canonical.typed "outsideGrant" [ "mandateId", JStr id; "breach", encodeGrantBreach breach ]
+        | Unconfirmed(id, card) -> Canonical.typed "unconfirmed" [ "mandateId", JStr id; "cardId", JStr card ]
+        | UnknownCard id -> Canonical.typed "unknownCard" [ "cardId", JStr id ]
+        | DuplicateCard id -> Canonical.typed "duplicateCard" [ "cardId", JStr id ]
+        | MalformedCard(id, reason) -> Canonical.typed "malformedCard" [ "cardId", JStr id; "reason", JStr reason ]
+        | CardAlreadyAnswered id -> Canonical.typed "cardAlreadyAnswered" [ "cardId", JStr id ]
+        | UnknownOption(id, option) -> Canonical.typed "unknownOption" [ "cardId", JStr id; "option", JStr option ]
+        | UnreasonedAnswer id -> Canonical.typed "unreasonedAnswer" [ "cardId", JStr id ]
 
     let decodeRejection (el: JVal) : Result<Rejection, string> =
         res {
@@ -791,6 +1121,45 @@ module Wire =
                 let! targets = Decode.strField "targets" el
                 let! killedBy = optStrField "killedBy" el
                 return RemedyMisdirected(id, targets, killedBy)
+            | "unknownMandate" ->
+                let! id = Decode.strField "mandateId" el
+                return UnknownMandate id
+            | "duplicateMandate" ->
+                let! id = Decode.strField "mandateId" el
+                return DuplicateMandate id
+            | "neverDelegable" ->
+                let! act = Decode.strField "act" el |> Result.bind FloorAct.tryParse
+                let! id = Decode.strField "mandateId" el
+                return NeverDelegable(act, id)
+            | "outsideGrant" ->
+                let! id = Decode.strField "mandateId" el
+                let! breachEl = Decode.getProp "breach" el
+                let! breach = decodeGrantBreach breachEl
+                return OutsideGrant(id, breach)
+            | "unconfirmed" ->
+                let! id = Decode.strField "mandateId" el
+                let! card = Decode.strField "cardId" el
+                return Unconfirmed(id, card)
+            | "unknownCard" ->
+                let! id = Decode.strField "cardId" el
+                return UnknownCard id
+            | "duplicateCard" ->
+                let! id = Decode.strField "cardId" el
+                return DuplicateCard id
+            | "malformedCard" ->
+                let! id = Decode.strField "cardId" el
+                let! reason = Decode.strField "reason" el
+                return MalformedCard(id, reason)
+            | "cardAlreadyAnswered" ->
+                let! id = Decode.strField "cardId" el
+                return CardAlreadyAnswered id
+            | "unknownOption" ->
+                let! id = Decode.strField "cardId" el
+                let! option = Decode.strField "option" el
+                return UnknownOption(id, option)
+            | "unreasonedAnswer" ->
+                let! id = Decode.strField "cardId" el
+                return UnreasonedAnswer id
             | other ->
                 return!
                     unknownTag
@@ -812,7 +1181,18 @@ module Wire =
                           "duplicateOutput"
                           "criteriaHashMismatch"
                           "killedByCriterion"
-                          "remedyMisdirected" ]
+                          "remedyMisdirected"
+                          "unknownMandate"
+                          "duplicateMandate"
+                          "neverDelegable"
+                          "outsideGrant"
+                          "unconfirmed"
+                          "unknownCard"
+                          "duplicateCard"
+                          "malformedCard"
+                          "cardAlreadyAnswered"
+                          "unknownOption"
+                          "unreasonedAnswer" ]
         }
 
     // ---- the vintage axis ----------------------------------------------------
@@ -1965,6 +2345,11 @@ module Wire =
             @ optListKey "replays" encodeReplayReceipt e.Replays
             // Likewise (D46): a record nobody registered criteria against keeps its bytes.
             @ optListKey "criteria" encodeCriteriaRegistration e.Criteria
+            // Likewise (D52): a record nobody guided keeps its bytes.
+            @ optListKey "mandates" encodeMandate e.Guidance.Mandates
+            @ optListKey "attributions" encodeAttribution e.Guidance.Attributions
+            @ optListKey "cards" encodeCard e.Guidance.Cards
+            @ optListKey "answers" encodeAnswer e.Guidance.Answers
         )
 
     let decodeExploration (el: JVal) : Result<Exploration, string> =
@@ -1988,6 +2373,10 @@ module Wire =
             let! head = optStrField "head" el
             let! replays = optListField "replays" decodeReplayReceipt el
             let! criteria = optListField "criteria" decodeCriteriaRegistration el
+            let! mandates = optListField "mandates" decodeMandate el
+            let! attributions = optListField "attributions" decodeAttribution el
+            let! cards = optListField "cards" decodeCard el
+            let! answers = optListField "answers" decodeAnswer el
 
             return
                 { States = states |> List.map (fun s -> s.Id, s) |> Map.ofList
@@ -1997,12 +2386,17 @@ module Wire =
                   Proposals = proposals |> List.map (fun p -> p.ProposalId, p) |> Map.ofList
                   Resolutions = Map.ofList resolutions
                   Replays = replays
-                  Criteria = criteria }
+                  Criteria = criteria
+                  Guidance =
+                    { Mandates = mandates
+                      Attributions = attributions
+                      Cards = cards
+                      Answers = answers } }
         }
 
     // ---- the op vocabulary ---------------------------------------------------
 
-    let encodeOp (op: ExplorationOp) : JVal =
+    let rec encodeOp (op: ExplorationOp) : JVal =
         match op with
         | Seed s ->
             Canonical.typed
@@ -2052,8 +2446,36 @@ module Wire =
                 [ "proposalId", JStr r.ProposalId
                   "outcome", encodeProposalOutcome r.Outcome
                   "resolvedBy", JStr r.ResolvedBy ]
+        | Mandate m -> Canonical.typed (OpKind.encode MandateKind) [ "mandate", encodeMandate m.Mandate ]
+        | Card c -> Canonical.typed (OpKind.encode CardKind) [ "card", encodeCard c.Card ]
+        | Answer a -> Canonical.typed (OpKind.encode AnswerKind) [ "answer", encodeAnswer a.Answer ]
+        // The provenance is one `under` key on the wrapped op's own object (D52). Nesting is not
+        // representable on the wire, and the fold refuses it in the type.
+        | Under u ->
+            let under = "under", JObj([ "mandate", JStr u.Mandate ] @ optKey "move" u.Move)
+
+            match encodeOp u.Op with
+            | JObj fields -> JObj((fields |> List.filter (fun (k, _) -> k <> "under")) @ [ under ])
+            | other -> other
 
     let decodeOp (el: JVal) : Result<ExplorationOp, string> =
+        let decodeUnder (u: JVal) : Result<string * string option, string> =
+            res {
+                let! mandate = Decode.strField "mandate" u
+                let! move = optStrField "move" u
+                return mandate, move
+            }
+
+        let attributed (op: ExplorationOp) : Result<ExplorationOp, string> =
+            optField "under" decodeUnder el
+            |> Result.map (function
+                | Some(mandate, move) ->
+                    Under
+                        { Mandate = mandate
+                          Move = move
+                          Op = op }
+                | None -> op)
+
         res {
             let! tag = tagOf el
             let! kind = OpKind.tryParse tag
@@ -2160,7 +2582,20 @@ module Wire =
                         { ProposalId = proposalId
                           Outcome = outcome
                           ResolvedBy = resolvedBy }
+            | MandateKind ->
+                let! mandateEl = Decode.getProp "mandate" el
+                let! mandate = decodeMandate mandateEl
+                return Mandate { Mandate = mandate }
+            | CardKind ->
+                let! cardEl = Decode.getProp "card" el
+                let! card = decodeCard cardEl
+                return Card { Card = card }
+            | AnswerKind ->
+                let! answerEl = Decode.getProp "answer" el
+                let! answer = decodeAnswer answerEl
+                return Answer { Answer = answer }
         }
+        |> Result.bind attributed
 
     // ---- policy --------------------------------------------------------------
 

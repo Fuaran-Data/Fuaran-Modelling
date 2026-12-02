@@ -16,6 +16,10 @@
     <Compile Include="Criteria.fs" />
     <Compile Include="Types.fs" />
     <Compile Include="Ops.fs" />
+    <!-- The guided-modelling record (D52): grants and decision cards are folded, so their rules
+         precede the reducer that calls them; they read the op vocabulary and nothing after it. -->
+    <Compile Include="Grants.fs" />
+    <Compile Include="Decisions.fs" />
     <Compile Include="Reducer.fs" />
     <Compile Include="Policy.fs" />
     <!-- Forest reads a folded exploration (Reducer's Query) and holds the shared policy, so

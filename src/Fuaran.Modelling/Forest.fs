@@ -256,6 +256,19 @@ module DeclarationRefusal =
 /// Every function here takes the siblings' folded records as an argument. Nothing is stored, no
 /// record is fetched, and no function returns a changed exploration: a forest question is a
 /// question, and the only way to change a sibling is the ordinary op path into that sibling.
+/// The pending decision cards of one kind across a forest, in forest order (D52): what one batch
+/// answer may cover.
+type CardGroup =
+    { Kind: string
+      Members: (SiblingId * CardId) list }
+
+/// One answer given across a forest (D52): the answer op each covered sibling records, naming the
+/// batch, and the cards left out — each with why — for an individual answer.
+type BatchAnswer =
+    { Batch: string
+      Answers: (SiblingId * ExplorationOp) list
+      Exceptions: (SiblingId * CardId * string) list }
+
 [<RequireQualifiedAccess>]
 module Forest =
 
@@ -518,3 +531,87 @@ module Forest =
                     { StateId = state
                       Declaration = declaration }
             )
+
+    // ---- the guided-modelling record across a forest (D52) ---------------------
+
+    /// One grant, recorded once per sibling: the op each sibling's record takes. No op names two
+    /// siblings (D26), so a grant over a whole forest is the same grant in every record, and each
+    /// sibling holds its own work to it independently.
+    let grantEach (f: Forest) (m: MandateRecord) : (SiblingId * ExplorationOp) list =
+        siblings f |> List.map (fun s -> s, Mandate { Mandate = m })
+
+    /// The pending cards across a forest, grouped by decision kind, in kind order; within a kind,
+    /// in forest order and then the order each sibling posed them.
+    let cardGroups (f: Forest) (records: Map<SiblingId, Exploration>) : CardGroup list =
+        siblings f
+        |> List.collect (fun s ->
+            match Map.tryFind s records with
+            | Some e -> Decisions.pending e |> List.map (fun c -> c.Kind, (s, c.CardId))
+            | None -> [])
+        |> List.groupBy fst
+        |> List.sortBy fst
+        |> List.map (fun (kind, members) ->
+            { Kind = kind
+              Members = members |> List.map snd })
+
+    /// Answer a group of cards in one act. Every member not excepted, still pending and offering
+    /// the chosen option is answered with an op naming the batch, recorded against its own sibling;
+    /// every other member is listed as an exception with why, for an individual answer. Builds the
+    /// ops and appends nothing.
+    let batchAnswer
+        (group: CardGroup)
+        (batch: string)
+        (chosen: string)
+        (reason: string)
+        (answeredBy: string)
+        (answeredAt: string)
+        (excepted: (SiblingId * CardId) list)
+        (records: Map<SiblingId, Exploration>)
+        : BatchAnswer =
+        let judge (sibling: SiblingId, card: CardId) : Choice<SiblingId * ExplorationOp, SiblingId * CardId * string> =
+            let card' = Map.tryFind sibling records |> Option.bind (Decisions.tryCard card)
+
+            let pending =
+                Map.tryFind sibling records
+                |> Option.map (fun e -> Decisions.tryAnswer card e |> Option.isNone)
+                |> Option.defaultValue false
+
+            match card' with
+            | _ when List.contains (sibling, card) excepted -> Choice2Of2(sibling, card, "excepted")
+            | None -> Choice2Of2(sibling, card, "the sibling's record holds no such card")
+            | Some _ when not pending -> Choice2Of2(sibling, card, "already answered")
+            | Some c when not (c.Options |> List.exists (fun o -> o.OptionId = chosen)) ->
+                Choice2Of2(sibling, card, "the card offers no option '" + chosen + "'")
+            | Some _ ->
+                Choice1Of2(
+                    sibling,
+                    Answer
+                        { Answer =
+                            { CardId = card
+                              Chosen = chosen
+                              Reason = reason
+                              AnsweredBy = answeredBy
+                              AnsweredAt = answeredAt
+                              Batch = Some batch } }
+                )
+
+        let judged = group.Members |> List.map judge
+
+        { Batch = batch
+          Answers =
+            judged
+            |> List.choose (function
+                | Choice1Of2 a -> Some a
+                | _ -> None)
+          Exceptions =
+            judged
+            |> List.choose (function
+                | Choice2Of2 x -> Some x
+                | _ -> None) }
+
+    /// The agreement rate by decision kind across every sibling the host supplied. A batch answer
+    /// counts once per sibling it covered.
+    let agreement (f: Forest) (records: Map<SiblingId, Exploration>) : AgreementRow list =
+        siblings f
+        |> List.choose (fun s -> Map.tryFind s records)
+        |> Decisions.agreement

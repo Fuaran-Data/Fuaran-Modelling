@@ -184,6 +184,50 @@ module Contract =
           Scorecard = Some(Criteria.evaluate Criteria.noBaselines [ criterion ] outputSnapshot)
           RecordedAt = "2026-01-01T00:00:00Z" }
 
+    /// A grant carrying every field (D52), for the mandate fixture.
+    let private grant: MandateRecord =
+        { MandateId = "g1"
+          Turn =
+            { TurnId = "turn-1"
+              Cause = ProposedByAgent "fixture reason" }
+          Terms =
+            Grant
+                { Kind = "fixture-kind"
+                  Scope = Within [ "s1" ]
+                  Acts = [ MakeMove "fixture-move"; Fit; Prune PruneSetAside ]
+                  Budget =
+                    { Fits = 3
+                      ComputeClass = "fixture-class" }
+                  Expiry = AtNextCard
+                  Confirmation = Some "k0" }
+          IssuedBy = "practitioner"
+          IssuedAt = "2026-01-01T00:00:00Z" }
+
+    /// A decision card carrying every field (D52).
+    let private card: DecisionCard =
+        { CardId = "k1"
+          Kind = "fixture-decision"
+          Question = "Which branch goes forward?"
+          About = Some "s1"
+          Options =
+            [ { OptionId = "a"
+                Choice = TakeBranch "s2"
+                Scorecard = Some snapshot.Key
+                Cost = Some "fixture cost" }
+              { OptionId = "b"
+                Choice = PruneBranch("s2", PruneSetAside)
+                Scorecard = None
+                Cost = None }
+              { OptionId = "c"
+                Choice = TakeAction "fixture action"
+                Scorecard = None
+                Cost = None } ]
+          Recommendation = Some "a"
+          Reasoning = "fixture reasoning"
+          NotTried = [ "fixture alternative" ]
+          PosedBy = "explorer"
+          PosedAt = "2026-01-01T00:00:00Z" }
+
     /// One representative value per op kind. The corpus quantifies over this list, so a
     /// new op kind that nobody added a sample for fails the coverage gate rather than
     /// slipping through untested.
@@ -231,7 +275,18 @@ module Contract =
           Resolve
               { ProposalId = "p1"
                 Outcome = Accepted
-                ResolvedBy = "curator" } ]
+                ResolvedBy = "curator" }
+          MandateKind, Mandate { Mandate = grant }
+          CardKind, Card { Card = card }
+          AnswerKind,
+          Answer
+              { Answer =
+                  { CardId = "k1"
+                    Chosen = "b"
+                    Reason = "fixture answer"
+                    AnsweredBy = "practitioner"
+                    AnsweredAt = "2026-01-01T00:00:00Z"
+                    Batch = Some "batch-1" } } ]
 
     /// The tags the coverage gate requires — every op kind, by name.
     let requiredTags: string list = OpKind.all |> List.map OpKind.encode
@@ -269,6 +324,13 @@ module Contract =
           "{\"$type\":\"register\",\"registration\":{\"criteria\":[{\"expectation\":{\"$type\":\"plausible\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c\",\"quantity\":\"q\",\"source\":\"s\",\"strength\":\"firm\"}],\"hash\":\"h\",\"reason\":\"\",\"registeredAt\":\"t\",\"registeredBy\":\"c\"}}"
           "unknown-score-verdict",
           "{\"$type\":\"score\",\"record\":{\"key\":{\"datasetVersion\":\"v\",\"providerId\":\"p\",\"providerVersion\":\"1\",\"seed\":\"1\",\"specHash\":\"h\"},\"recordedAt\":\"t\",\"scorecard\":{\"criteriaHash\":\"h\",\"rows\":[{\"criterionId\":\"c\",\"force\":{\"$type\":\"hard\"},\"source\":\"s\",\"strength\":\"firm\",\"verdict\":{\"$type\":\"probably\"}}]},\"snapshot\":{\"quantities\":[]}},\"stateId\":\"s1\"}"
+          // A grant act, a turn cause or a card choice this reader does not know is REFUSED rather
+          // than read as a nearby one (D52): an act silently widened is authority nobody granted.
+          "unknown-grant-act",
+          "{\"$type\":\"mandate\",\"mandate\":{\"issuedAt\":\"t\",\"issuedBy\":\"p\",\"mandateId\":\"g\",\"terms\":{\"$type\":\"grant\",\"acts\":[\"anything\"],\"budget\":{\"computeClass\":\"c\",\"fits\":1},\"expiry\":{\"$type\":\"whenSpent\"},\"kind\":\"k\",\"scope\":{\"$type\":\"wholeRecord\"}},\"turn\":{\"cause\":\"instructed\",\"turnId\":\"t\"}}}"
+          "unknown-turn-cause",
+          "{\"$type\":\"mandate\",\"mandate\":{\"issuedAt\":\"t\",\"issuedBy\":\"p\",\"mandateId\":\"g\",\"terms\":{\"$type\":\"run\"},\"turn\":{\"cause\":\"overheard\",\"turnId\":\"t\"}}}"
+          "under-without-mandate", "{\"$type\":\"return\",\"to\":\"s1\",\"under\":{\"move\":\"m\"}}"
           "not-an-object", "\"return\"" ]
 
     /// The whole fixture corpus: a round-trip case per op kind, plus every reject.

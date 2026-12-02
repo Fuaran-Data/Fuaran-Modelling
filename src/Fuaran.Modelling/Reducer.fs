@@ -249,7 +249,7 @@ module Reducer =
         | None -> Error NotSeeded
 
     /// Apply one op. Total: every failure is a typed `Rejection`.
-    let apply (op: ExplorationOp) (e: Exploration) : Result<Exploration, Rejection> =
+    let rec apply (op: ExplorationOp) (e: Exploration) : Result<Exploration, Rejection> =
         match op with
         | Seed s ->
             match e.Root with
@@ -527,6 +527,17 @@ module Reducer =
                                   Outputs = [] }
 
                             addState st recorded)
+
+        // The guided-modelling record (D52). A mandate, a card and an answer are recorded by
+        // their own rules; an op under a mandate is admitted against the mandate first, then
+        // folds as the op it wraps, then is attributed to the mandate.
+        | Mandate m -> Grants.record m.Mandate e
+        | Card c -> Decisions.pose c.Card e
+        | Answer a -> Decisions.answer a.Answer e
+        | Under u ->
+            Grants.admit u e
+            |> Result.bind (fun () -> apply u.Op e)
+            |> Result.map (Grants.attribute u)
 
     /// Fold a whole op sequence. Stops at the first rejection, naming its 0-based index —
     /// a partial fold with no position is not a diagnosis.

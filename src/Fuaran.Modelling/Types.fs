@@ -589,6 +589,306 @@ type SpecState =
         Outputs: OutputRecord list
     }
 
+// ---- the guided-modelling record (D52) -----------------------------------------
+//
+// A practitioner and an agent work on ONE decision record. What the conversation causes is
+// recorded here: the run or grant each op ran under, the turn that opened it, the decision
+// cards the agent poses and the practitioner's answers. Every name is generic — a decision
+// has options and an answer, a grant has a scope, acts, a budget and an expiry — and nothing
+// here knows what a conversation looks like: a turn is an opaque reference the host supplies.
+
+/// The permanent id of a run or a grant (a mandate), author-minted like a state id.
+type MandateId = string
+
+/// The permanent id of a decision card.
+type CardId = string
+
+/// Why a conversational turn opened a run or a grant.
+type TurnCause =
+    /// The practitioner instructed it.
+    | Instructed
+    /// The agent proposed it, with its stated reason, and the practitioner let it stand.
+    | ProposedByAgent of reason: string
+
+/// The conversational step behind a run or a grant: an opaque reference the host supplies, and
+/// whose idea it was. The library never resolves the reference; closing the conversation loses
+/// no model state because the state never lived there.
+type Turn = { TurnId: string; Cause: TurnCause }
+
+/// An act no grant may carry and no op made under a mandate may perform (D52). The floor is
+/// FIXED: it is not policy data, so no application policy can widen it.
+type FloorAct =
+    /// A verdict that settles a branch or a question: keeping or plainly killing a branch,
+    /// resolving a proposal, answering a decision card.
+    | Approving
+    /// Recording a party's position (`Assent`).
+    | Assenting
+    /// A signed statement in the record's name (`Declare`) — a promotion (D50) is one.
+    | Publishing
+    /// Registering or changing a run's criteria set (`Register`, D46).
+    | ChangingCriteria
+
+[<RequireQualifiedAccess>]
+module FloorAct =
+
+    let all = [ Approving; Assenting; Publishing; ChangingCriteria ]
+
+    let encode (a: FloorAct) : string =
+        match a with
+        | Approving -> "approval"
+        | Assenting -> "assent"
+        | Publishing -> "publication"
+        | ChangingCriteria -> "criteriaChange"
+
+    let tryParse (s: string) : Result<FloorAct, string> =
+        match all |> List.tryFind (fun a -> encode a = s) with
+        | Some a -> Ok a
+        | None ->
+            Error(
+                "unknown floor act '"
+                + s
+                + "' (expected approval | assent | publication | criteriaChange)"
+            )
+
+/// The recorded prune kinds of D51, as a grant and a decision card name them.
+type PruneKind =
+    | PruneByCriterion
+    | PruneSetAside
+    | PruneBudgetExhausted
+
+[<RequireQualifiedAccess>]
+module PruneKind =
+
+    let all = [ PruneByCriterion; PruneSetAside; PruneBudgetExhausted ]
+
+    let encode (k: PruneKind) : string =
+        match k with
+        | PruneByCriterion -> "killByCriterion"
+        | PruneSetAside -> "setAside"
+        | PruneBudgetExhausted -> "budgetExhausted"
+
+    let tryParse (s: string) : Result<PruneKind, string> =
+        match all |> List.tryFind (fun k -> encode k = s) with
+        | Some k -> Ok k
+        | None ->
+            Error(
+                "unknown prune kind '"
+                + s
+                + "' (expected killByCriterion | setAside | budgetExhausted)"
+            )
+
+    /// The prune kind a curation verdict records, if it is one.
+    let ofVerdict (v: CurationVerdict) : PruneKind option =
+        match v with
+        | KillByCriterion _ -> Some PruneByCriterion
+        | SetAside _ -> Some PruneSetAside
+        | BudgetExhausted _ -> Some PruneBudgetExhausted
+        | Keep
+        | Kill
+        | Note
+        | RemedyReentry _ -> None
+
+/// One thing a grant lets the agent do.
+type GrantAct =
+    /// Make one kind of move — a dialect's move kind, opaque here, named on each op made with it.
+    | MakeMove of move: string
+    /// Submit fits and record what they report: outcomes, output records and replay receipts.
+    | Fit
+    /// Prune with one recorded kind (D51).
+    | Prune of PruneKind
+    /// An attempt to delegate a never-delegable act. Constructible so that a grant or a policy
+    /// asking for it can be refused BY NAME; the fold and every policy refuse it, always.
+    | Delegate of FloorAct
+
+/// Which branches a grant reaches, inside the one record it is recorded in. A grant over a
+/// whole forest is the same grant recorded once per sibling (D26: no op names two siblings).
+type GrantScope =
+    /// Every branch of the record.
+    | WholeRecord
+    /// The named branches and every branch descended from them.
+    | Within of StateId list
+
+/// How many fits a grant may spend, and the compute class they are spent in (opaque here: what
+/// a class costs belongs to whatever executes the fit).
+type FitBudget = { Fits: int; ComputeClass: string }
+
+/// When a grant stops, beyond its budget, which always stops it.
+type GrantExpiry =
+    /// When the budget is spent.
+    | WhenSpent
+    /// At an instant (ISO 8601 UTC). The fold has no clock, so this is checked where an op is
+    /// submitted, against the instant the host supplies.
+    | AtInstant of string
+    /// At the next decision card the agent poses under the grant.
+    | AtNextCard
+
+/// The terms of a grant.
+type GrantTerms =
+    {
+        /// The application's grant kind, as its grant policy declares it.
+        Kind: string
+        Scope: GrantScope
+        Acts: GrantAct list
+        Budget: FitBudget
+        Expiry: GrantExpiry
+        /// The decision card the practitioner answered to confirm this grant, where the
+        /// application's policy requires one. The grant is refused until that card is answered
+        /// with `confirm`.
+        Confirmation: CardId option
+    }
+
+/// What a mandate is.
+type MandateTerms =
+    /// A run: work the practitioner instructed. It widens nothing — what may be done is still
+    /// the capability table's to say — and records why the ops under it happened.
+    | Run
+    /// A grant: delegated authority within its terms.
+    | Grant of GrantTerms
+
+/// A run or a grant, with the turn that opened it and the practitioner who issued it.
+type MandateRecord =
+    { MandateId: MandateId
+      Turn: Turn
+      Terms: MandateTerms
+      IssuedBy: string
+      IssuedAt: string }
+
+/// What a decision card's option would do.
+type CardChoice =
+    /// Take a branch.
+    | TakeBranch of StateId
+    /// Prune a branch with one recorded kind (D51).
+    | PruneBranch of StateId * PruneKind
+    /// An action, described in the host's words; opaque here.
+    | TakeAction of string
+
+/// One option on a decision card, with the evidence and cost it rests on.
+type CardOption =
+    {
+        OptionId: string
+        Choice: CardChoice
+        /// The fit whose scorecard the option rests on (D46), by the fit's composite key: the
+        /// scorecard is the output record the branch carries for that fit.
+        Scorecard: CompositeKey option
+        /// What taking the option would cost, in the host's words.
+        Cost: string option
+    }
+
+/// A question the agent puts to the practitioner, as a record (D52).
+type DecisionCard =
+    {
+        CardId: CardId
+        /// The decision kind — the axis batching and the agreement rate group by.
+        Kind: string
+        /// One sentence.
+        Question: string
+        /// The branch the question is about, where it is about one.
+        About: StateId option
+        Options: CardOption list
+        /// The option the agent recommends, by id, where it recommends one.
+        Recommendation: string option
+        Reasoning: string
+        /// What the agent did not try, so a reader knows the limits of the recommendation.
+        NotTried: string list
+        PosedBy: string
+        PosedAt: string
+    }
+
+/// The practitioner's answer to a card. `Reason` is in the practitioner's words and becomes the
+/// curation reason of any curation the answer leads to.
+type CardAnswer =
+    {
+        CardId: CardId
+        Chosen: string
+        Reason: string
+        AnsweredBy: string
+        AnsweredAt: string
+        /// The batch this answer was given in, where one answer covered cards of one kind across
+        /// a forest; each covered sibling records its own answer naming the batch.
+        Batch: string option
+    }
+
+/// One op recorded under a mandate: which mandate, which kind of op, the branch it made or acted
+/// on, and the dialect move it named.
+type Attribution =
+    { Mandate: MandateId
+      OpKind: string
+      Subject: StateId option
+      Move: string option }
+
+/// The guided-modelling half of a folded record: mandates, the ops attributed to them, decision
+/// cards and their answers, each a log in the order folded.
+type Guidance =
+    { Mandates: MandateRecord list
+      Attributions: Attribution list
+      Cards: DecisionCard list
+      Answers: CardAnswer list }
+
+[<RequireQualifiedAccess>]
+module Guidance =
+
+    let empty: Guidance =
+        { Mandates = []
+          Attributions = []
+          Cards = []
+          Answers = [] }
+
+/// Why an op under a grant falls outside it (D52).
+type GrantBreach =
+    /// The op acts on a branch the grant's scope does not reach.
+    | OutOfScope of StateId
+    /// A move made under a grant must name its dialect move kind, and this one names none.
+    | MoveUnnamed
+    /// The grant does not carry the act this op needs.
+    | NotGranted of GrantAct
+    /// The grant's fits are spent. It stops; it is never extended silently.
+    | BudgetSpent of fits: int
+    /// The grant ended at the decision card posed under it.
+    | EndedAtCard
+    /// The grant's instant has passed (checked at submission, against the host's instant).
+    | Lapsed of at: string
+    /// A mandate, or an op already under one, inside another mandate.
+    | NestedMandate
+
+[<RequireQualifiedAccess>]
+module GrantAct =
+
+    let encode (a: GrantAct) : string =
+        match a with
+        | MakeMove m -> "move:" + m
+        | Fit -> "fit"
+        | Prune k -> "prune:" + PruneKind.encode k
+        | Delegate f -> "delegate:" + FloorAct.encode f
+
+    let tryParse (s: string) : Result<GrantAct, string> =
+        if s = "fit" then
+            Ok Fit
+        elif s.StartsWith "move:" then
+            Ok(MakeMove(s.Substring 5))
+        elif s.StartsWith "prune:" then
+            PruneKind.tryParse (s.Substring 6) |> Result.map Prune
+        elif s.StartsWith "delegate:" then
+            FloorAct.tryParse (s.Substring 9) |> Result.map Delegate
+        else
+            Error(
+                "unknown grant act '"
+                + s
+                + "' (expected fit | move:<kind> | prune:<kind> | delegate:<act>)"
+            )
+
+[<RequireQualifiedAccess>]
+module GrantBreach =
+
+    let describe (b: GrantBreach) : string =
+        match b with
+        | OutOfScope id -> "state '" + id + "' is outside the grant's scope"
+        | MoveUnnamed -> "a move made under a grant names no dialect move kind"
+        | NotGranted act -> "the grant does not carry '" + GrantAct.encode act + "'"
+        | BudgetSpent fits -> "the grant's " + string fits + " fit(s) are spent; it stops rather than extend"
+        | EndedAtCard -> "the grant ended at the decision card posed under it"
+        | Lapsed at -> "the grant lapsed at " + at
+        | NestedMandate -> "a mandate, or an op already under one, cannot be made under another mandate"
+
 /// Why an op was refused by the fold. Enumerable data, never a bare error string: a
 /// refusal names the failure so a caller can enumerate what to do instead.
 ///
@@ -636,6 +936,28 @@ type Rejection =
     /// A remedy re-entry names a criterion the branch was not killed by — or the branch was not
     /// killed by a criterion at all (`killedBy` is then `None`).
     | RemedyMisdirected of state: StateId * targets: string * killedBy: string option
+    /// An op names a mandate the record does not hold (D52).
+    | UnknownMandate of MandateId
+    /// A mandate id the record already holds. Ids are permanent.
+    | DuplicateMandate of MandateId
+    /// A grant carries, or an op under a mandate performs, a never-delegable act (D52). Refused
+    /// under every policy: the floor is not policy data.
+    | NeverDelegable of act: FloorAct * mandate: MandateId
+    /// An op under a grant falls outside it.
+    | OutsideGrant of mandate: MandateId * breach: GrantBreach
+    /// A grant names a confirmation card that is not answered `confirm`.
+    | Unconfirmed of mandate: MandateId * card: CardId
+    | UnknownCard of CardId
+    | DuplicateCard of CardId
+    /// A card with no question, no options, repeated option ids, or a recommendation naming no
+    /// option.
+    | MalformedCard of card: CardId * reason: string
+    | CardAlreadyAnswered of CardId
+    /// An answer choosing an option the card does not offer.
+    | UnknownOption of card: CardId * option: string
+    /// An answer with no reason. The reason becomes a curation reason, and a verdict with no
+    /// reason teaches nothing.
+    | UnreasonedAnswer of CardId
 
 [<RequireQualifiedAccess>]
 module Rejection =
@@ -710,6 +1032,26 @@ module Rejection =
             + (match killedBy with
                | Some c -> "the state was killed by '" + c + "'"
                | None -> "no hard criterion killed the state")
+        | UnknownMandate id -> "no such run or grant: '" + id + "'"
+        | DuplicateMandate id -> "mandate id '" + id + "' is already taken — ids are permanent"
+        | NeverDelegable(act, id) ->
+            FloorAct.encode act
+            + " is never delegable, under any policy — refused under mandate '"
+            + id
+            + "'"
+        | OutsideGrant(id, breach) -> "outside grant '" + id + "': " + GrantBreach.describe breach
+        | Unconfirmed(id, card) ->
+            "grant '"
+            + id
+            + "' needs card '"
+            + card
+            + "' answered 'confirm' before it is recorded"
+        | UnknownCard id -> "no such decision card: '" + id + "'"
+        | DuplicateCard id -> "card id '" + id + "' is already taken — ids are permanent"
+        | MalformedCard(id, reason) -> "card '" + id + "' is malformed: " + reason
+        | CardAlreadyAnswered id -> "card '" + id + "' is already answered"
+        | UnknownOption(id, option) -> "card '" + id + "' offers no option '" + option + "'"
+        | UnreasonedAnswer id -> "the answer to card '" + id + "' carries no reason"
 
 /// Why one branch of a replay did not land.
 ///
@@ -861,6 +1203,9 @@ type Exploration =
         /// change of rules, with its reason. A LOG, so which set judged which branch stays
         /// answerable after the rules move.
         Criteria: CriteriaRegistration list
+        /// The runs and grants, the ops attributed to them, and the decision cards with their
+        /// answers (D52).
+        Guidance: Guidance
     }
 
 [<RequireQualifiedAccess>]
@@ -874,4 +1219,5 @@ module Exploration =
           Proposals = Map.empty
           Resolutions = Map.empty
           Replays = []
-          Criteria = [] }
+          Criteria = []
+          Guidance = Guidance.empty }

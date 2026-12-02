@@ -14,6 +14,9 @@ namespace Fuaran.Modelling
 //  declared intent, agreement, re-running a branch and settling a proposal;
 //  register pre-registers a set of output criteria, and score records an
 //  output snapshot and scorecard against a fit the state already carries.
+//  Mandate, card and answer record the guided half (D52): the run or grant work
+//  ran under and the turn behind it, the questions put to a practitioner and
+//  the answers given; `Under` attributes any op to the mandate it ran under.
 //
 //  It is closed on purpose. An exhaustive match over these cases is how a
 //  policy table, a wire codec and a projection all stay total.
@@ -133,6 +136,16 @@ type ResolveOp =
       Outcome: ProposalOutcome
       ResolvedBy: string }
 
+/// Open a run or record a grant, with the turn behind it (D52). It concerns the run rather than
+/// any branch, as a criteria registration does.
+type MandateOp = { Mandate: MandateRecord }
+
+/// Pose a decision card (D52).
+type CardOp = { Card: DecisionCard }
+
+/// Answer a decision card (D52). Never delegable: an answer is the practitioner's.
+type AnswerOp = { Answer: CardAnswer }
+
 /// The closed exploration op vocabulary.
 type ExplorationOp =
     | Seed of SeedOp
@@ -148,6 +161,19 @@ type ExplorationOp =
     | Resolve of ResolveOp
     | Register of RegisterOp
     | Score of ScoreOp
+    | Mandate of MandateOp
+    | Card of CardOp
+    | Answer of AnswerOp
+    /// An op made under a run or a grant (D52): the provenance an op carries. Not a kind of its
+    /// own — it is the op it wraps, attributed — so on the wire it is one `under` key on that
+    /// op's object, and an op made under nothing encodes to the bytes it always did.
+    | Under of UnderOp
+
+/// The op, the mandate it ran under, and the dialect move it makes, where it makes one.
+and UnderOp =
+    { Mandate: MandateId
+      Move: string option
+      Op: ExplorationOp }
 
 /// The op vocabulary as a flat enumeration — the axis a policy table, a coverage gate
 /// and an introspection surface all quantify over.
@@ -165,6 +191,9 @@ type OpKind =
     | ResolveKind
     | RegisterKind
     | ScoreKind
+    | MandateKind
+    | CardKind
+    | AnswerKind
 
 // `Rejection` used to live here, beside the vocabulary whose refusals it enumerates. It
 // moved to `Types.fs` when a replay receipt began carrying one per branch that did not
@@ -189,7 +218,10 @@ module OpKind =
           ProposeKind
           ResolveKind
           RegisterKind
-          ScoreKind ]
+          ScoreKind
+          MandateKind
+          CardKind
+          AnswerKind ]
 
     let encode (k: OpKind) : string =
         match k with
@@ -206,6 +238,9 @@ module OpKind =
         | ScoreKind -> "score"
         | ProposeKind -> "propose"
         | ResolveKind -> "resolve"
+        | MandateKind -> "mandate"
+        | CardKind -> "card"
+        | AnswerKind -> "answer"
 
     let tryParse (s: string) : Result<OpKind, string> =
         match all |> List.tryFind (fun k -> encode k = s) with
@@ -222,7 +257,8 @@ module OpKind =
 [<RequireQualifiedAccess>]
 module Op =
 
-    let kind (op: ExplorationOp) : OpKind =
+    /// An op's kind. An op under a mandate is the kind it wraps: provenance is not a move.
+    let rec kind (op: ExplorationOp) : OpKind =
         match op with
         | Seed _ -> SeedKind
         | Fork _ -> ForkKind
@@ -237,5 +273,42 @@ module Op =
         | Score _ -> ScoreKind
         | Propose _ -> ProposeKind
         | Resolve _ -> ResolveKind
+        | Mandate _ -> MandateKind
+        | Card _ -> CardKind
+        | Answer _ -> AnswerKind
+        | Under u -> kind u.Op
 
     let kindName (op: ExplorationOp) : string = kind op |> OpKind.encode
+
+    /// The branches an op acts on — what a grant's scope must reach (D52). A fork acts on the
+    /// branch it forks from, a cherry-pick on the branch it lands on, a proposal on the branch it
+    /// proposes from; the run-level ops act on none.
+    let rec actsOn (op: ExplorationOp) : StateId list =
+        match op with
+        | Seed _
+        | Register _
+        | Resolve _
+        | Mandate _
+        | Answer _ -> []
+        | Fork f -> [ f.From ]
+        | ReturnTo r -> [ r.To ]
+        | CherryPick c -> [ c.Onto ]
+        | Curate c -> [ c.StateId ]
+        | Annotate a -> [ a.StateId ]
+        | Declare d -> [ d.StateId ]
+        | Assent a -> [ a.StateId ]
+        | Score s -> [ s.StateId ]
+        | Replay r -> r.Receipt.Requested
+        | Propose p -> [ p.Proposal.From ]
+        | Card c -> Option.toList c.Card.About
+        | Under u -> actsOn u.Op
+
+    /// The branch an op makes or acts on, as provenance names it: the state a fork or a
+    /// cherry-pick mints, otherwise the branch it acts on.
+    let rec subject (op: ExplorationOp) : StateId option =
+        match op with
+        | Seed s -> Some s.StateId
+        | Fork f -> Some f.StateId
+        | CherryPick c -> Some c.StateId
+        | Under u -> subject u.Op
+        | other -> actsOn other |> List.tryHead

@@ -216,6 +216,27 @@ dialect — the reference dialect and the Compute dialect included, both of whic
 and conforming. Both dialect corpora re-emit with the new tag and nothing else, and the corpus format gains
 an optional `remedies` family, omitted when empty.
 
+The same draft then carries the guided record
+([D52](DECISIONS.md#d52--the-guided-record-provenance-from-op-to-mandate-to-turn-grants-under-a-fixed-floor-decision-cards-and-the-agreement-rate-by-kind)),
+and it is breaking in the types and additive on the wire. Three closed unions gained cases: `ExplorationOp`
+four (`Mandate`, `Card`, `Answer` and `Under`), `OpKind` three (`MandateKind`, `CardKind` and `AnswerKind`)
+and `Rejection` eleven (`UnknownMandate`, `DuplicateMandate`, `NeverDelegable`, `OutsideGrant`, `Unconfirmed`,
+`UnknownCard`, `DuplicateCard`, `MalformedCard`, `CardAlreadyAnswered`, `UnknownOption` and
+`UnreasonedAnswer`), so an exhaustive match over any of them outside this repository stops compiling until it
+is told about them. `Exploration` gained a field (`Guidance`), so a full-literal construction of a folded
+record stops compiling too. Everything else is new: `Grants`, `Provenance`, `GrantPolicy` and `Decisions` and
+their records and refusals in two new files, the mandate, card and answer records in the type file,
+`Op.actsOn` and `Op.subject`, `Session.submitMandate` and `Session.submitUnder` with their failure unions,
+and `Forest.grantEach`, `Forest.cardGroups`, `Forest.batchAnswer` and `Forest.agreement`. `Session.submit`
+now appends every node on its parent list; for every op that existed before, that list is the one parent (or
+a cherry-pick's two) it always took, so no node id moved, which a byte pin holds beside the pins on an op's
+bytes and a folded record's. On the wire the new ops, the `under` key, the four guidance keys on a folded
+record and the new refusals are new keys and tags, and a record that carries none of them encodes to the
+bytes it did. The surface guard reads the change as breaking: the union cases added to `ExplorationOp`,
+`OpKind` and `Rejection`, and the record field added to `Exploration`. It rides the draft on the reasoning
+above. The seam tag is unchanged at 1.4: nothing is asked of a dialect, whose move kinds a grant names as
+opaque strings. The execution and dialect-seam packages are unchanged.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

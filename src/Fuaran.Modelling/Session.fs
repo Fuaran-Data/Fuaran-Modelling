@@ -54,6 +54,18 @@ type AssentFailure =
     | AssentRefused of AssentRefusal
     | AssentFoldRejected of Rejection
 
+/// Why a mandate did not land (D52): the application's grant policy refused it, or the fold did.
+type MandateFailure =
+    | MandatePolicyRefused of GrantRefusal
+    | MandateFoldRejected of Rejection
+
+/// Why an op under a mandate did not land (D52). Under a run the capability table still governs;
+/// under a grant its instant may have passed; and the fold holds the op to the grant's terms.
+type UnderFailure =
+    | UnderPolicyBlocked of PolicyRefusal
+    | UnderLapsed of mandate: MandateId * breach: GrantBreach
+    | UnderFoldRejected of Rejection
+
 /// An exploration session: the op-DAG, the working record folded from it, and the
 /// bookkeeping that decides where the next op attaches.
 type Session =
@@ -76,6 +88,8 @@ module Session =
 
     let private stateKey (id: StateId) : string = "state:" + id
     let private proposalKey (id: ProposalId) : string = "proposal:" + id
+    let private mandateKey (id: MandateId) : string = "mandate:" + id
+    let private cardKey (id: CardId) : string = "card:" + id
 
     /// The two-seam witness the substrate lifts over: the domain fold plus the domain
     /// codec. Everything the op-DAG does — content addressing, integrity verification,
@@ -94,7 +108,7 @@ module Session =
     /// Where an op attaches. Each op hangs off the node that last touched the state it
     /// concerns, so the history's shape mirrors the exploration's: two forks off one
     /// state fork the DAG, and a curation on a state extends that state's own line.
-    let private anchorOf (op: ExplorationOp) (s: Session) : string =
+    let rec private anchorOf (op: ExplorationOp) (s: Session) : string =
         let mark k =
             Map.tryFind k s.Marks |> Option.defaultValue s.Cursor
 
@@ -125,10 +139,51 @@ module Session =
             match Map.tryFind r.ProposalId s.Record.Proposals with
             | Some pr -> mark (proposalKey pr.ProposalId)
             | None -> s.Cursor
+        // A mandate concerns the run (D52) and hangs where a registration does — unless it follows
+        // a confirmation card's answer, which it then descends from, so every replay that sees the
+        // grant sees the answer that allowed it.
+        | Mandate m ->
+            match m.Mandate.Terms with
+            | Grant { Confirmation = Some card } -> mark (cardKey card)
+            | _ -> s.Cursor
+        | Card c ->
+            match c.Card.About with
+            | Some id -> mark (stateKey id)
+            | None -> s.Cursor
+        | Answer a -> mark (cardKey a.Answer.CardId)
+        | Under u -> anchorOf u.Op s
+
+    /// Every parent a new node takes. An op under a mandate (D52) also descends from the mandate's
+    /// last node, so a grant and every op under it form one chain: any replay that folds an op
+    /// under a grant has already folded the grant and every earlier op under it, and the budget
+    /// and the card that ends a grant read the same on every line. For every other op this is the
+    /// one parent (or a cherry-pick's two) it always took, so no existing node's id moves.
+    let rec private parentsOf (op: ExplorationOp) (s: Session) : string list =
+        match op with
+        | Seed _ -> []
+        // A cherry-pick genuinely JOINS two lines: the target it lands on and the branch the idea
+        // came from. Recording it as a merge node — rather than a plain child of the target — is
+        // what keeps the source branch inside the resulting line's closure, so replaying that
+        // line can still see where the idea came from.
+        | CherryPick c ->
+            let onto = anchorOf op s
+
+            [ onto; Map.tryFind (stateKey c.Source) s.Marks |> Option.defaultValue onto ]
+        | Under u ->
+            let inner = parentsOf u.Op s
+
+            let chain =
+                Map.tryFind (mandateKey u.Mandate) s.Marks |> Option.defaultValue s.Cursor
+
+            if List.contains chain inner then
+                inner
+            else
+                inner @ [ chain ]
+        | _ -> [ anchorOf op s ]
 
     /// Which marks the new node claims. Read against the record as it stood BEFORE the
     /// op, because an accepted proposal names a state that did not exist until now.
-    let private marksAfter
+    let rec private marksAfter
         (op: ExplorationOp)
         (nodeId: string)
         (before: Exploration)
@@ -155,6 +210,10 @@ module Session =
             match r.Outcome, Map.tryFind r.ProposalId before.Proposals with
             | Accepted, Some pr -> Map.add (stateKey pr.ProposedId) nodeId marks
             | _ -> marks
+        | Mandate m -> Map.add (mandateKey m.Mandate.MandateId) nodeId marks
+        | Card c -> Map.add (cardKey c.Card.CardId) nodeId marks
+        | Answer a -> Map.add (cardKey a.Answer.CardId) nodeId marks
+        | Under u -> marksAfter u.Op nodeId before marks |> Map.add (mandateKey u.Mandate) nodeId
 
     /// Append one op. The fold runs FIRST: a refused op never reaches the history, so a
     /// stored node is by construction one that applied.
@@ -162,20 +221,12 @@ module Session =
         match Reducer.apply op s.Record with
         | Error r -> Error r
         | Ok record ->
+            let stream = OpStream.canonical hashFn witness
+
             let appended =
-                match op with
-                // A cherry-pick genuinely JOINS two lines: the target it lands on and the
-                // branch the idea came from. Recording it as a merge node — rather than a
-                // plain child of the target — is what keeps the source branch inside the
-                // resulting line's closure, so replaying that line can still see where the
-                // idea came from. Anything else would make the provenance a dangling label.
-                | CherryPick c ->
-                    let onto = anchorOf op s
-
-                    let source = Map.tryFind (stateKey c.Source) s.Marks |> Option.defaultValue onto
-
-                    Dag.merge (OpStream.canonical hashFn witness) actor op onto source s.Dag
-                | _ -> Dag.append (OpStream.canonical hashFn witness) actor op (anchorOf op s) s.Dag
+                match parentsOf op s |> List.filter (fun p -> p <> "") with
+                | [] -> Dag.append stream actor op "" s.Dag
+                | parents -> Dag.appendOn stream actor op parents s.Dag
 
             match appended with
             | Ok written ->
@@ -209,6 +260,46 @@ module Session =
         match Policy.authoriseOp policy subject op with
         | Error refusal -> Error(PolicyBlocked refusal)
         | Ok() -> submit hashFn actor op s |> Result.mapError FoldRejected
+
+    /// Record a run or a grant through the application's grant policy (D52). The policy is the
+    /// application's; the floor is not, and the fold refuses a grant that crosses it whatever the
+    /// policy said.
+    let submitMandate
+        (hashFn: HashFn)
+        (grants: GrantPolicy)
+        (issuer: string)
+        (actor: Actor)
+        (m: MandateRecord)
+        (s: Session)
+        : Result<string * Session, MandateFailure> =
+        match GrantPolicy.authorise grants issuer m with
+        | Error refusal -> Error(MandatePolicyRefused refusal)
+        | Ok() ->
+            submit hashFn actor (Mandate { Mandate = m }) s
+            |> Result.mapError MandateFoldRejected
+
+    /// Submit an op under a mandate at `now` (ISO 8601 UTC) (D52). Under a grant the grant is the
+    /// authority: the fold holds the op to its terms, and its instant is checked here because the
+    /// fold has no clock. A run widens nothing, so under a run the capability table answers as it
+    /// does for any op.
+    let submitUnder
+        (hashFn: HashFn)
+        (policy: Policy)
+        (subject: string)
+        (actor: Actor)
+        (now: string)
+        (u: UnderOp)
+        (s: Session)
+        : Result<string * Session, UnderFailure> =
+        let gate =
+            match Grants.tryMandate u.Mandate s.Record with
+            | Some { Terms = Run } -> Policy.authoriseOp policy subject u.Op |> Result.mapError UnderPolicyBlocked
+            | _ ->
+                Grants.liveAt now u.Mandate s.Record
+                |> Result.mapError (fun b -> UnderLapsed(u.Mandate, b))
+
+        gate
+        |> Result.bind (fun () -> submit hashFn actor (Under u) s |> Result.mapError UnderFoldRejected)
 
     /// Fold a whole op sequence, ungoverned. Stops at the first rejection with its index.
     let submitAll
@@ -397,7 +488,7 @@ module Session =
     ///      `UnknownState`. Deferring it costs nothing: no other op reads `e.Replays`. A criteria
     ///      registration is anchored the same way and folds here for the same reason: no other
     ///      op reads `e.Criteria` in the fold (D46).
-    let private foldRank (op: ExplorationOp) : int =
+    let rec private foldRank (op: ExplorationOp) : int =
         match op with
         | Seed _
         | Fork _
@@ -412,6 +503,12 @@ module Session =
         | Assent _ -> 1
         | Replay _
         | Register _ -> 2
+        // A mandate, a card and an answer read only what they descend from (D52); an op under a
+        // mandate takes the rank of the op it wraps.
+        | Mandate _
+        | Card _
+        | Answer _ -> 0
+        | Under u -> foldRank u.Op
 
     /// The deterministic global order over a whole DAG: one topological sort of ALL nodes,
     /// draining the eligible frontier by `(foldRank, id)`. A pure function of the DAG, so

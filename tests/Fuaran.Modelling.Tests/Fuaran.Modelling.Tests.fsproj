@@ -48,6 +48,7 @@
     <Compile Include="ComputeDialectTests.fs" />
     <Compile Include="SpecificationDocumentTests.fs" />
     <Compile Include="SelectionTests.fs" />
+    <Compile Include="GuidanceTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

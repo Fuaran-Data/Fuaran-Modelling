@@ -1568,3 +1568,93 @@ one fit — the most recent gated outcome and the scorecard judged on that same 
 registration — and reports when every gate held while a hard or soft criterion failed, or when a gate failed
 while every acting criterion that could be compared passed. As with D37's two axes neither side is the
 other's error, nothing is folded into the existing tensions, and a report row acts on neither.
+
+## D52 — The guided record: provenance from op to mandate to turn, grants under a fixed floor, decision cards, and the agreement rate by kind
+
+A practitioner and an agent can work on one decision record, with a dial between doing the work by hand and
+delegating it. Whatever the conversation causes, the record holds, so closing the conversation loses no model
+state. This library holds the record's half: what was done under whose authority and why, the questions put
+to the practitioner, and the answers. The agent, its prompts and the policy an application chooses live in
+the application. Eight rulings shape it.
+
+**Four new op cases, and why the vocabulary had to move.** D50 and D51 each added nothing to the vocabulary,
+and this decision does, for reasons the existing ops cannot carry. A grant is an act with an author and an
+instant, and the ops made under it must be held to it on every replay, so it is recorded as an op (`Mandate`)
+rather than held as policy data a replay cannot see. A card and its answer are acts too (`Card`, `Answer`):
+an answer is the practitioner's verdict, and a grant can end at a card, so both have to sit in the history
+in order. And an op's provenance has to travel in that op's bytes, which no existing op has room for. It is
+`Under`, a wrapper rather than a field on thirteen records: it names the mandate and the dialect move and
+holds the op unchanged, its kind is the kind of the op it wraps (`OpKind` gains `mandate`, `card` and
+`answer`, not `under`), and on the wire it is one `under` key on the wrapped op's own object. So an op made
+under nothing encodes to the bytes it always did, and the history mints the node ids it always minted: a byte
+pin over an op, a folded record and two node ids (one a cherry-pick's merge) holds it. The exhaustive matches
+in the fold, the session and the contract pack each gained the new cases; nothing else moved with them.
+
+**Provenance is a chain: op → mandate → turn.** Every op already records its actor on its history node, and
+an agent's actor names the model and the person it acts for. A mandate is a run or a grant, and records the
+turn that opened it — an opaque reference the host supplies, and whether the practitioner instructed it or
+the agent proposed it, with the agent's stated reason. The fold attributes each op made under a mandate to
+it (`Guidance.Attributions`: the mandate, the op kind, the branch made or acted on, and the move), so
+`Provenance.behind` answers, for any branch, the run or grant and the turn behind it, and `Provenance.ofBranch`
+every attributed op on it. A run widens nothing: under a run the capability table answers as it does for
+any op, and the run only records why the work happened. A grant is the authority for what it carries.
+
+**A grant is held to its terms by the fold, and stops when used up.** Its terms are a scope (the whole
+record, or named branches and every branch descended from them), the acts it carries (dialect move kinds,
+which each move made under it must name; fitting; each of D51's prune kinds), a fit budget with its compute
+class (opaque here), an expiry (when spent, at an instant, or at the next decision card posed under it), and
+the confirmation card it follows where one is required. The fold refuses an op outside them by name
+(`OutsideGrant` with the breach), and once the fits are spent the next fit is refused (`BudgetSpent`): a
+grant is never extended silently, and a new grant is a new act by its issuer. A plain `Kill` is not a prune
+(D51: it is a person's verdict), so a grant prunes only by the recorded kinds it carries. The fold has no
+clock, so an instant expiry is checked where the op is submitted (`Session.submitUnder`, against the
+instant the host supplies), and `Grants.progress` reports fits used and left and whether the grant is open,
+spent, ended at a card or lapsed. Work done under a grant is ops, so undoing it is re-curation, never
+deletion (D2).
+
+**The history chains every grant.** An op under a mandate takes the mandate's last node as a parent beside
+its own line, so a grant and the ops under it form one chain in the history. Any replay that folds an op
+under a grant has already folded the grant and every earlier op under it, which is what makes the budget and
+the card that ends a grant read the same on every line and on every reload, and a mandate that follows a
+confirmation card descends from that card's answer for the same reason. The fold order ranks a mandate, a
+card and an answer first, and an op under a mandate as the op it wraps.
+
+**The floor is fixed: approval, assent, publication and a change of criteria are never delegable.** These
+are the acts by which a person stands behind the record — a verdict that settles a branch or a question
+(`Keep`, a plain `Kill`, resolving a proposal, answering a card), a party's position (`Assent`), a statement
+in the record's name (`Declare`, of which a promotion is one, D50), and the rules a run is judged by
+(`Register`, D46). Delegating any of them would let the record say a person stood behind something no person
+looked at, which is the failure the whole record exists to prevent. So the floor is not policy data. The fold
+refuses, by name (`NeverDelegable`), a grant whose acts ask for one (`Delegate` is a constructible act so
+that asking can be refused) and any op under any mandate, run or grant, that performs one; the grant policy
+refuses a grant that carries one, and refuses itself, for every grant, when a kind it declares names one. A
+test drives every floor act against every declared policy shape, and through the fold with the policy gate
+stepped around.
+
+**The grant policy is the application's, enforced here, with default deny.** A `GrantPolicy` declares the
+grant kinds that exist (the acts each may carry, whether it needs a confirmation card, its default and
+maximum fit ceilings) and who may grant. `Session.submitMandate` records a mandate only through it.
+`GrantPolicy.none` declares nothing, so with no declared policy nobody may grant and nothing beyond what the
+capability table already allows — answer, explain, show and propose — is delegated. A confirmation is a card
+the practitioner answers with `confirm` before the grant is recorded; the grant names it, and the fold
+refuses the grant until that answer is in the record.
+
+**A decision card is a record, and an answer is a curation reason.** A card has a decision kind, one
+sentence, options (a branch, a prune of a branch by one of D51's kinds, or an action in the host's words),
+each with the fit whose scorecard it rests on — by the fit's composite key, so the scorecard is the branch's
+own output record for that fit (D46), referenced directly — and its cost, the recommended option, the
+reasoning, and what was not tried. An answer chooses an option and gives a reason in the practitioner's words,
+and `Decisions.curation` makes that reason the curation reason of the curation it leads to. No decision is
+made by default: an unanswered card blocks only what depends on it — a grant that names it as its
+confirmation, or one that ended at it — and the branches its options name stay open to work. Across a
+forest, `Forest.cardGroups` groups pending cards of one kind, and `Forest.batchAnswer` builds one answer op
+per covered sibling, each naming the batch and recorded in that sibling's own record (D26: no op names two
+siblings), and lists every other member as an exception with why — excepted, already answered, or not
+offering the option — for an individual answer. A grant over a forest is likewise the same grant recorded
+once per sibling (`Forest.grantEach`).
+
+**The agreement rate is a read, per decision kind.** Over answered cards: how many took the recommendation,
+how many overrode it, and how many carried none (left out of the rate, since there was nothing to agree
+with), with a batch answer counted once per sibling it covered, because each sibling recorded its own. It is
+evidence for widening autonomy, and only the practitioner widens it: nothing here reads the rate to change
+what a grant or a policy allows.

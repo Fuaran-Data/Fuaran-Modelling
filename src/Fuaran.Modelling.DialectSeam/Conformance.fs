@@ -33,6 +33,9 @@ open Fuaran.Modelling
 //    outputs     artifact -> snapshot: the canonical snapshot bytes, or a
 //                refusal (OPTIONAL, seam 1.2 — the same visible pass)
 //
+//    remedies    failure pattern -> the remedies the catalogue names for it
+//                (OPTIONAL, seam 1.4 — the same visible pass)
+//
 //  and one check run over the projector family's pinned payloads with no
 //  fixtures of its own: the model description (OPTIONAL, seam 1.3) — each
 //  payload described, deterministically, in a shape the manager would write;
@@ -108,6 +111,15 @@ module Codes =
     let describeFailed = "DIALECT-DESCRIBE-FAILED"
     let describeNondeterministic = "DIALECT-DESCRIBE-NONDETERMINISTIC"
     let describeRefused = "DIALECT-DESCRIBE-REFUSED"
+
+    // ---- remedies family (optional obligation, seam 1.4, D51) ----
+    let remedyDuplicate = "DIALECT-REMEDY-DUPLICATE"
+    let remedyUndescribed = "DIALECT-REMEDY-UNDESCRIBED"
+    let remedyUnrepairable = "DIALECT-REMEDY-UNREPAIRABLE"
+    let remedyMoves = "DIALECT-REMEDY-MOVES"
+    let remedyUndeclared = "DIALECT-REMEDY-UNDECLARED"
+    let remedyDrift = "DIALECT-REMEDY-DRIFT"
+    let remedyNondeterministic = "DIALECT-REMEDY-NONDETERMINISTIC"
 
 /// A projector fixture: an authoring document, and the exact bytes and hash the dialect
 /// must produce from it.
@@ -207,6 +219,15 @@ type OutputCase =
       Artifact: string
       Expect: OutputExpectation }
 
+/// A remedy fixture: a failure pattern — an expectation kind on one quantity — and the ids of
+/// every remedy the catalogue must name for it, in catalogue order. Pinning the EMPTY list matters
+/// as much as a populated one, for the reason an invariant fixture's does.
+type RemedyCase =
+    { Name: string
+      Quantity: string
+      Expectation: ExpectationKind
+      Remedies: string list }
+
 /// One dialect's conformance corpus.
 type DialectCorpus =
     {
@@ -225,6 +246,9 @@ type DialectCorpus =
         /// The optional output-projection obligation's fixtures (seam 1.2). Absent in a corpus
         /// authored before it, and for a dialect that reads no outputs; both decode to empty.
         Outputs: OutputCase list
+        /// The optional remedy-catalogue obligation's fixtures (seam 1.4). Absent in a corpus
+        /// authored before it, and for a dialect that declares no remedies; both decode to empty.
+        Remedies: RemedyCase list
     }
 
 /// One check: which family and fixture it ran under, which obligation it checked, and
@@ -467,6 +491,21 @@ module Conformance =
                   Expect = expect }
         }
 
+    let private decodeRemedyCase (el: JVal) : Result<RemedyCase, string> =
+        res {
+            let! name = Decode.strField "name" el
+            let! quantity = Decode.strField "quantity" el
+            let! kindText = Decode.strField "expectation" el
+            let! kind = ExpectationKind.tryParse kindText
+            let! remedies = listField "remedies" Decode.asString el
+
+            return
+                { Name = name
+                  Quantity = quantity
+                  Expectation = kind
+                  Remedies = remedies }
+        }
+
     let decodeCorpus (el: JVal) : Result<DialectCorpus, string> =
         res {
             let! marker = Decode.strField "corpus" el
@@ -485,6 +524,7 @@ module Conformance =
                 let! packs = optListField "packs" decodePackCase el
                 let! invariants = optListField "invariants" decodeInvariantCase el
                 let! outputs = optListField "outputs" decodeOutputCase el
+                let! remedies = optListField "remedies" decodeRemedyCase el
 
                 return
                     { CorpusVersion = version
@@ -496,7 +536,8 @@ module Conformance =
                       Gates = gates
                       Packs = packs
                       Invariants = invariants
-                      Outputs = outputs }
+                      Outputs = outputs
+                      Remedies = remedies }
         }
 
     /// Parse a corpus document. The host reads the file; this library performs no IO, so
@@ -583,6 +624,13 @@ module Conformance =
                | SnapshotBytes bytes -> Canonical.typed "snapshot" [ "bytes", JStr bytes ]
                | ArtifactRefused -> Canonical.typed "refused" []) ]
 
+    let private encodeRemedyCase (c: RemedyCase) : JVal =
+        JObj
+            [ "name", JStr c.Name
+              "quantity", JStr c.Quantity
+              "expectation", JStr(ExpectationKind.encode c.Expectation)
+              "remedies", JArr(c.Remedies |> List.map JStr) ]
+
     /// The `invariants` key is emitted only when the family is populated.
     ///
     /// That is what keeps an existing corpus byte-identical after this seam version: a dialect
@@ -607,6 +655,10 @@ module Conformance =
             @ (match c.Outputs with
                | [] -> []
                | xs -> [ "outputs", JArr(xs |> List.map encodeOutputCase) ])
+            // And for the remedy family (seam 1.4).
+            @ (match c.Remedies with
+               | [] -> []
+               | xs -> [ "remedies", JArr(xs |> List.map encodeRemedyCase) ])
         )
 
     /// Render a corpus for storage: canonical key order (Ordinal, as everywhere else in
@@ -1527,6 +1579,116 @@ module Conformance =
                       ("a declining dialect described a non-empty description for: "
                        + String.concat ", " nonEmpty) ]
 
+    // ---- remedies (the optional tenth obligation, D51) -------------------------
+
+    /// The catalogue's own shape: ids distinct, each described, each repairing at least one
+    /// pattern the dialect's output catalogue can fail (a declared quantity, a kind it admits), and
+    /// each naming at least one move with move ids distinct. A dialect declaring no remedies
+    /// passes visibly.
+    let private remedyShape (d: IDialect<'Spec>) : CheckResult list =
+        let family = "remedies"
+        let declared = Seam.remedies d
+
+        if List.isEmpty declared then
+            [ ok family "*" Codes.remedyDuplicate "the dialect declares no remedies (optional)" ]
+        else
+            let quantities = Seam.quantities d
+
+            let dupes =
+                declared
+                |> List.countBy (fun r -> r.Id)
+                |> List.filter (fun (_, n) -> n > 1)
+                |> List.map fst
+
+            let undescribed =
+                declared
+                |> List.filter (fun r -> r.Id.Trim() = "" || r.Description.Trim() = "")
+                |> List.map (fun r -> if r.Id.Trim() = "" then "<empty id>" else r.Id)
+
+            let repairable (p: FailurePattern) =
+                quantities
+                |> List.exists (fun q -> q.Name = p.Quantity && List.contains p.Expectation q.Admits)
+
+            let unrepairable =
+                declared
+                |> List.filter (fun r -> List.isEmpty r.Repairs || not (List.forall repairable r.Repairs))
+                |> List.map (fun r -> r.Id)
+
+            let moveless =
+                declared
+                |> List.filter (fun r ->
+                    List.isEmpty r.Moves
+                    || (r.Moves |> List.map (fun m -> m.Id) |> List.distinct |> List.length)
+                       <> List.length r.Moves
+                    || r.Moves |> List.exists (fun m -> m.Id.Trim() = "" || m.Description.Trim() = ""))
+                |> List.map (fun r -> r.Id)
+
+            let check' code okText failText xs =
+                if List.isEmpty xs then
+                    ok family "*" code okText
+                else
+                    fail family "*" code (failText + String.concat ", " xs)
+
+            [ check'
+                  Codes.remedyDuplicate
+                  (sprintf "%d remedies, ids distinct" (List.length declared))
+                  "duplicated remedy ids: "
+                  dupes
+              check'
+                  Codes.remedyUndescribed
+                  "every remedy carries an id and a description"
+                  "missing an id or a description: "
+                  undescribed
+              check'
+                  Codes.remedyUnrepairable
+                  "every remedy repairs a failure the output catalogue can report"
+                  "repairing no pattern, or a pattern on an undeclared quantity or kind: "
+                  unrepairable
+              check'
+                  Codes.remedyMoves
+                  "every remedy names its moves, each with a distinct id and a description"
+                  "naming no move, a duplicated move or an undescribed one: "
+                  moveless ]
+
+    let private runRemedyCase (d: IDialect<'Spec>) (c: RemedyCase) : CheckResult list =
+        let family = "remedies"
+        let catalogue = Seam.remedies d
+
+        if List.isEmpty catalogue then
+            [ fail
+                  family
+                  c.Name
+                  Codes.remedyUndeclared
+                  "the corpus carries remedy fixtures for a dialect that declares no remedies" ]
+        else
+            let pattern =
+                { Quantity = c.Quantity
+                  Expectation = c.Expectation }
+
+            let named () =
+                Seam.remedies d
+                |> List.filter (fun r -> List.contains pattern r.Repairs)
+                |> List.map (fun r -> r.Id)
+
+            let first = named ()
+
+            [ (if first = c.Remedies then
+                   ok family c.Name Codes.remedyDrift "the catalogue names the pinned remedies"
+               else
+                   fail
+                       family
+                       c.Name
+                       Codes.remedyDrift
+                       ("expected ["
+                        + String.concat ", " c.Remedies
+                        + "], got ["
+                        + String.concat ", " first
+                        + "]"))
+              (if [ 1..3 ] |> List.forall (fun _ -> named () = first) then
+                   ok family c.Name Codes.remedyNondeterministic "three readings agree"
+               else
+                   fail family c.Name Codes.remedyNondeterministic "repeated readings of the catalogue differ") ]
+
     // ---- the run -------------------------------------------------------------
 
     /// Run a dialect against a corpus, as a host implementing `host` would.
@@ -1562,6 +1724,8 @@ module Conformance =
         @ outputShape d
         @ (corpus.Outputs |> List.collect (runOutputCase d))
         @ describeChecks d corpus.Projector
+        @ remedyShape d
+        @ (corpus.Remedies |> List.collect (runRemedyCase d))
 
     /// Run against the seam version this build implements.
     let run (d: IDialect<'Spec>) (corpus: DialectCorpus) : CheckResult list = runWith SeamVersion.current d corpus

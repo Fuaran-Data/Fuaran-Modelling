@@ -156,6 +156,7 @@ let corpusTests =
                     "outputs"
                     "packs"
                     "projector"
+                    "remedies"
                     "universal"
                     "validator" ]
                   "every family ran"

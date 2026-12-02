@@ -289,7 +289,8 @@ let corpus: DialectCorpus =
       Gates = gateCases
       Packs = packCases
       Invariants = []
-      Outputs = [] }
+      Outputs = []
+      Remedies = [] }
 
 let rendered () : string = Conformance.renderCorpus corpus
 

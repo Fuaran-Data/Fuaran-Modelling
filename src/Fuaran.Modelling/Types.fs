@@ -299,24 +299,101 @@ type OutputRecord =
         RecordedAt: string
     }
 
+/// Why a hard criterion killed a branch (D51): the criterion, the set that judged it, the fit
+/// whose scorecard records the failure, and the value and margin that row read.
+type CriterionKillGrounds =
+    { CriterionId: string
+      CriteriaHash: string
+      Fit: CompositeKey
+      Value: QuantityValue option
+      Margin: float option }
+
+/// Why a branch was set aside (D51): the explored alternative that dominates it, the axes it
+/// was compared on, the set whose scorecards were read and the vintage read.
+type DominanceGrounds =
+    {
+        DominatedBy: StateId
+        /// Every axis of the comparison, by id, in the order the front declares them. Dominance
+        /// is on all of them, so all of them are named.
+        Axes: string list
+        /// The hash of the set whose scorecards were compared; empty where no set was registered
+        /// and only statistics were compared.
+        CriteriaHash: string
+        DatasetVersion: string
+    }
+
+/// Why a branch was left unexpanded (D51): the budget that ran out, its limit and what had been
+/// spent against it, in the budget's own count.
+type BudgetGrounds =
+    { Budget: string
+      Limit: float
+      Spent: float }
+
+/// Which op a remedy's move is made with. A remedy names a move a person or a strategy then makes,
+/// and the fold admits that op and no other into a criterion-killed branch.
+type MoveKind =
+    /// A new child of the killed branch, with a changed payload (a `Fork`, or a proposal of one).
+    | ForkMove
+    /// Another branch's change re-landed onto the killed branch (a `CherryPick`).
+    | CherryPickMove
+
+[<RequireQualifiedAccess>]
+module MoveKind =
+
+    let encode (k: MoveKind) : string =
+        match k with
+        | ForkMove -> "fork"
+        | CherryPickMove -> "cherryPick"
+
+    let tryParse (s: string) : Result<MoveKind, string> =
+        match s with
+        | "fork" -> Ok ForkMove
+        | "cherryPick" -> Ok CherryPickMove
+        | other -> Error("unknown move kind '" + other + "' (expected fork | cherryPick)")
+
+    let all = [ ForkMove; CherryPickMove ]
+
+/// A remedy-targeted re-entry into a branch a hard criterion killed (D51): the remedy and the
+/// move it names, the criterion the remedy is expected to repair, and the child the move mints.
+type RemedyGrounds =
+    { Remedy: string
+      Move: string
+      Kind: MoveKind
+      Criterion: string
+      Child: StateId }
+
 /// A curator's verdict on a spec state.
 ///
 /// `Kill` is a VERDICT, not a deletion: an abandoned branch is informative precisely
 /// because it was abandoned, and the reason for abandoning it is the most valuable thing
 /// recorded about it. Nothing in this library removes a state from an exploration.
+///
+/// The last four cases are the recorded pruning of D51, each carrying its grounds: a kill by a
+/// hard criterion, a branch set aside because an alternative dominates it, a branch left
+/// unexpanded when a budget ran out, and a remedy-targeted re-entry into a criterion-killed
+/// branch. None of them deletes anything either.
 type CurationVerdict =
     | Keep
     | Kill
     | Note
+    | KillByCriterion of CriterionKillGrounds
+    | SetAside of DominanceGrounds
+    | BudgetExhausted of BudgetGrounds
+    | RemedyReentry of RemedyGrounds
 
 [<RequireQualifiedAccess>]
 module CurationVerdict =
 
+    /// The verdict's kind, as the wire names it. The grounds of the last four are carried beside it.
     let encode (v: CurationVerdict) : string =
         match v with
         | Keep -> "keep"
         | Kill -> "kill"
         | Note -> "note"
+        | KillByCriterion _ -> "killByCriterion"
+        | SetAside _ -> "setAside"
+        | BudgetExhausted _ -> "budgetExhausted"
+        | RemedyReentry _ -> "remedyReentry"
 
     let tryParse (s: string) : Result<CurationVerdict, string> =
         match s with
@@ -553,6 +630,12 @@ type Rejection =
     /// A criteria registration whose stated hash is not the hash of the set it carries. A
     /// scorecard cites the hash, so a hash naming another set makes every citation of it wrong.
     | CriteriaHashMismatch of stated: string * minted: string
+    /// A branch a hard criterion killed is reached only through a remedy-targeted move (D51):
+    /// extending it with a move no re-entry on it names, or keeping it, is refused.
+    | KilledByCriterion of state: StateId * criterion: string
+    /// A remedy re-entry names a criterion the branch was not killed by — or the branch was not
+    /// killed by a criterion at all (`killedBy` is then `None`).
+    | RemedyMisdirected of state: StateId * targets: string * killedBy: string option
 
 [<RequireQualifiedAccess>]
 module Rejection =
@@ -612,6 +695,21 @@ module Rejection =
             + stated
             + " but its set hashes to "
             + minted
+        | KilledByCriterion(id, criterion) ->
+            "state '"
+            + id
+            + "' was killed by the hard criterion '"
+            + criterion
+            + "' — it is reached only through a move a remedy for that criterion names"
+        | RemedyMisdirected(id, targets, killedBy) ->
+            "a re-entry into state '"
+            + id
+            + "' targets the criterion '"
+            + targets
+            + "', but "
+            + (match killedBy with
+               | Some c -> "the state was killed by '" + c + "'"
+               | None -> "no hard criterion killed the state")
 
 /// Why one branch of a replay did not land.
 ///

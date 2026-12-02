@@ -31,8 +31,33 @@ module Query =
         | latest :: _ -> Some latest.Verdict
         | [] -> None
 
-    /// Is this state killed? An uncurated state is live — silence is not abandonment.
-    let isKilled (s: SpecState) : bool = currentVerdict s = Some Kill
+    /// The hard-criterion kill standing on a state (D51): the most recent one recorded, if any.
+    ///
+    /// It stands for good. A criterion kill is a fact about a fit that failed a criterion somebody
+    /// pre-registered as hard, so no later curation lifts it; what it allows is a way IN, through a
+    /// move a remedy for that criterion names (`reentries`), which mints a new child and leaves the
+    /// killed branch exactly as killed as it was.
+    let criterionKill (s: SpecState) : CriterionKillGrounds option =
+        s.Curations
+        |> List.choose (fun c ->
+            match c.Verdict with
+            | KillByCriterion g -> Some g
+            | _ -> None)
+        |> List.tryLast
+
+    /// The remedy-targeted re-entries recorded on a state, in the order recorded (D51).
+    let reentries (s: SpecState) : RemedyGrounds list =
+        s.Curations
+        |> List.choose (fun c ->
+            match c.Verdict with
+            | RemedyReentry g -> Some g
+            | _ -> None)
+
+    /// Is this state killed — by a curator's `Kill` that is its current verdict, or by a hard
+    /// criterion that stands on it? An uncurated state is live — silence is not abandonment — and
+    /// a branch set aside or left unexpanded is not killed either (D51).
+    let isKilled (s: SpecState) : bool =
+        currentVerdict s = Some Kill || (criterionKill s).IsSome
 
     /// The live declaration per invariant — the most recent one for each id.
     ///
@@ -175,13 +200,42 @@ module Reducer =
             Order = e.Order @ [ s.Id ]
             Head = Some s.Id }
 
-    /// The state must exist AND be extendable: a killed branch is a decision, and
+    /// The state must exist AND be extendable by this move: a killed branch is a decision, and
     /// silently growing one would erase it.
-    let private requireLive (id: StateId) (e: Exploration) : Result<SpecState, Rejection> =
+    ///
+    /// A branch a hard criterion killed admits exactly the moves a remedy re-entry on it names
+    /// (D51): the child id the re-entry names, made with the op its move kind names, for the
+    /// criterion that killed it. Anything else into it is `KilledByCriterion`.
+    let private requireLive
+        (id: StateId)
+        (child: StateId)
+        (move: MoveKind)
+        (e: Exploration)
+        : Result<SpecState, Rejection> =
         match Map.tryFind id e.States with
         | None -> Error(UnknownState id)
-        | Some s when Query.isKilled s -> Error(KilledState id)
-        | Some s -> Ok s
+        | Some s when Query.currentVerdict s = Some Kill -> Error(KilledState id)
+        | Some s ->
+            match Query.criterionKill s with
+            | None -> Ok s
+            | Some k when
+                Query.reentries s
+                |> List.exists (fun r -> r.Child = child && r.Kind = move && r.Criterion = k.CriterionId)
+                ->
+                Ok s
+            | Some k -> Error(KilledByCriterion(id, k.CriterionId))
+
+    /// What the fold refuses about a curation, beyond the state existing (D51): a `Keep` of a
+    /// branch a hard criterion killed, a re-entry whose criterion is not the one that killed the
+    /// branch, and a re-entry naming a child id already taken.
+    let private prunable (st: SpecState) (verdict: CurationVerdict) (e: Exploration) : Rejection option =
+        let killedBy = Query.criterionKill st |> Option.map (fun k -> k.CriterionId)
+
+        match verdict, killedBy with
+        | Keep, Some criterion -> Some(KilledByCriterion(st.Id, criterion))
+        | RemedyReentry g, _ when killedBy <> Some g.Criterion -> Some(RemedyMisdirected(st.Id, g.Criterion, killedBy))
+        | RemedyReentry g, _ when Map.containsKey g.Child e.States -> Some(DuplicateState g.Child)
+        | _ -> None
 
     let private requireFresh (id: StateId) (e: Exploration) : Result<unit, Rejection> =
         if Map.containsKey id e.States then
@@ -220,7 +274,7 @@ module Reducer =
         | Fork f ->
             requireSeeded e
             |> Result.bind (fun () -> requireFresh f.StateId e)
-            |> Result.bind (fun () -> requireLive f.From e)
+            |> Result.bind (fun () -> requireLive f.From f.StateId ForkMove e)
             |> Result.map (fun _ ->
                 let st =
                     { Id = f.StateId
@@ -251,7 +305,7 @@ module Reducer =
                 match Map.tryFind c.Source e.States with
                 | None -> Error(UnknownState c.Source)
                 | Some _ -> Ok())
-            |> Result.bind (fun () -> requireLive c.Onto e)
+            |> Result.bind (fun () -> requireLive c.Onto c.StateId CherryPickMove e)
             |> Result.map (fun _ ->
                 let st =
                     { Id = c.StateId
@@ -267,17 +321,25 @@ module Reducer =
 
                 addState st e)
 
+        // Two checks belong to the recorded pruning (D51), and both are about the record's own
+        // shape, so both replay on every line that carries the state. A criterion kill stands,
+        // so a `Keep` cannot quietly lift it; and a re-entry must target the criterion that
+        // killed the branch and name a child id nobody has taken. Whether a kill's scorecard,
+        // a dominance or a budget is TRUE of the evidence is asked one layer out, in `Pruning`.
         | Curate c ->
             match Map.tryFind c.StateId e.States with
             | None -> Error(UnknownState c.StateId)
             | Some st ->
-                let st' =
-                    { st with
-                        Curations = st.Curations @ [ c.Record ] }
+                match prunable st c.Record.Verdict e with
+                | Some refusal -> Error refusal
+                | None ->
+                    let st' =
+                        { st with
+                            Curations = st.Curations @ [ c.Record ] }
 
-                Ok
-                    { e with
-                        States = Map.add st.Id st' e.States }
+                    Ok
+                        { e with
+                            States = Map.add st.Id st' e.States }
 
         | Annotate a ->
             match Map.tryFind a.StateId e.States with
@@ -430,7 +492,7 @@ module Reducer =
             else
                 requireSeeded e
                 |> Result.bind (fun () -> requireFresh pr.ProposedId e)
-                |> Result.bind (fun () -> requireLive pr.From e)
+                |> Result.bind (fun () -> requireLive pr.From pr.ProposedId ForkMove e)
                 |> Result.map (fun _ ->
                     { e with
                         Proposals = Map.add pr.ProposalId pr e.Proposals })
@@ -450,7 +512,7 @@ module Reducer =
                     | Declined _ -> Ok recorded
                     | Accepted ->
                         requireFresh pr.ProposedId recorded
-                        |> Result.bind (fun () -> requireLive pr.From recorded)
+                        |> Result.bind (fun () -> requireLive pr.From pr.ProposedId ForkMove recorded)
                         |> Result.map (fun _ ->
                             let st =
                                 { Id = pr.ProposedId

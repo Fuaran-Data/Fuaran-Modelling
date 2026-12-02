@@ -23,11 +23,12 @@ open Fuaran.Modelling
 //    5. default gate vocabulary, on the generic (name, threshold, direction) triple
 //    6. a pack schema        priors / calibration / hierarchy bundles
 //
-//  and may supply three more, each optional and each its own interface:
+//  and may supply four more, each optional and each its own interface:
 //
 //    7. invariant comparators  over sibling states                 (seam 1.1)
 //    8. output projection      a quantity catalogue and a snapshot (seam 1.2)
 //    9. model description      what a body needs, for its document (seam 1.3)
+//   10. remedy catalogue       failure patterns to typed moves     (seam 1.4)
 //
 //  The seam is a PUBLIC extension point: dialects are written by people who did
 //  not write this library and cannot be asked to change it. So the contract is
@@ -60,6 +61,9 @@ module SeamVersion =
 
     /// The seam version this library implements.
     ///
+    /// 1.4 added the OPTIONAL remedy-catalogue obligation (`IRemedyCatalogue`, D51), minor on the
+    /// same test and by the same construction as 1.1 to 1.3 before it.
+    ///
     /// 1.3 added the OPTIONAL model-description obligation (`IModelDescription`, D47), minor on
     /// the same test and by the same construction as 1.1 and 1.2 before it.
     ///
@@ -72,7 +76,7 @@ module SeamVersion =
     /// separate interface rather than by a member on `IDialect`. Adding a member there would
     /// have stopped every existing dialect compiling, which is a MAJOR change however small the
     /// member.
-    let current: SeamVersion = { Major = 1; Minor = 3 }
+    let current: SeamVersion = { Major = 1; Minor = 4 }
 
     let encode (v: SeamVersion) : string = string v.Major + "." + string v.Minor
 
@@ -427,6 +431,28 @@ type IModelDescription =
     /// read as a body needing nothing.
     abstract Describe: payload: SpecPayload -> Result<ModelDescription, string>
 
+/// The OPTIONAL tenth obligation, added at seam 1.4: the remedy catalogue (D51).
+///
+/// In model space a failing branch does not prove its subtree fails — adding a control can repair
+/// a wrong sign — so a branch a hard criterion killed stays reachable, but only through a move a
+/// remedy names as expected to repair that criterion. Which moves repair which failures is model
+/// knowledge, so the dialect declares it: each remedy maps failure patterns (an expectation kind on
+/// one of its output quantities) to typed moves (a move id it owns, made as a fork or a
+/// cherry-pick). The manager checks a re-entry against the catalogue and admits the named move and
+/// nothing else; it never decides what a move does to a payload.
+///
+/// Optional, and carried by a separate interface, on the pattern the seventh set (D28, D14's only
+/// test): a dialect written against an earlier minor does not implement it, keeps compiling and
+/// keeps conforming. A host type-tests for it and gets an empty catalogue where it is absent, and a
+/// criterion-killed branch is then reached by no remedy — it stays killed, which is what it was
+/// before the catalogue existed. Not generic in `'Spec`: the patterns name quantities, not trees.
+type IRemedyCatalogue =
+
+    /// The remedies this dialect declares: ids distinct, each described, each repairing at least
+    /// one pattern on a quantity its output catalogue declares, with an expectation kind the
+    /// quantity admits, and each naming at least one move, move ids distinct within the remedy.
+    abstract Remedies: RemedyDeclaration list
+
 /// Seam-level operations over any dialect.
 [<RequireQualifiedAccess>]
 module Seam =
@@ -543,6 +569,22 @@ module Seam =
             match box d with
             | :? IModelDescription as m -> m.Describe payload
             | _ -> Ok ModelDescription.empty
+
+    // ---- the optional remedy-catalogue obligation (D51) ------------------------
+
+    /// The remedies a dialect declares — empty when it declares none, and equally empty when it
+    /// does not implement the obligation, for the reason `invariants` does not tell the two apart.
+    let remedies (d: IDialect<'Spec>) : RemedyDeclaration list =
+        match box d with
+        | :? IRemedyCatalogue as c -> c.Remedies
+        | _ -> []
+
+    /// The remedies a dialect expects to repair this criterion's failure, refusing first on seam
+    /// skew, as every read through a dialect does.
+    let remediesFor (d: IDialect<'Spec>) (c: Criterion) : Result<RemedyDeclaration list, SeamRefusal> =
+        match check d with
+        | Error skew -> Error skew
+        | Ok() -> Ok(Remedies.forCriterion (remedies d) c)
 
     /// The dialect's identity, as the document's manifest records it.
     let stamp (d: IDialect<'Spec>) : DialectStamp =

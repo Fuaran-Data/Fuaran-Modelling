@@ -196,6 +196,26 @@ the procedure is an op the record already encodes. The surface guard reads the c
 grew. It rides the draft as an addition. The seam tag is unchanged at 1.3: a band reads a dialect's
 diagnostics by the names the dialect chose, and nothing is asked of a dialect.
 
+The same draft then carries the front and the recorded pruning
+([D51](DECISIONS.md#d51--branch-and-bound-honestly-a-front-over-statistics-and-outputs-and-pruning-as-three-recorded-curation-kinds)),
+and in the types that change is breaking. Two closed unions gained cases: `CurationVerdict` four
+(`KillByCriterion`, `SetAside`, `BudgetExhausted` and `RemedyReentry`, each carrying its grounds) and
+`Rejection` two (`KilledByCriterion` and `RemedyMisdirected`), so an exhaustive match over either outside
+this repository stops compiling until it is told about them. `DialectCorpus` gained a field (`Remedies`), so
+a full-literal construction of a corpus stops compiling too. `Query.isKilled` now also answers true for a
+branch a hard criterion killed, and the fold refuses a move into one that no remedy granted. Everything else
+is new: `Selection`, `Pruning`, `Remedies` and their records and refusals in a new file, the grounds records,
+`MoveKind`, `PartyAssent.outputTension` and its records, `IRemedyCatalogue`, `RemedyCase`, `Seam.remedies`
+and `Seam.remediesFor`, and seven conformance codes. No op kind was added, so `ExplorationOp`, `OpKind` and
+the fold order are untouched; on the wire the grounds and the two refusals are new keys and tags, and a
+record that carries none of them encodes to the bytes it did. The surface guard reads both packages' change
+as breaking: union cases added to `CurationVerdict` and `Rejection`, and a record field added to
+`DialectCorpus`. It rides the draft on the reasoning above. The seam tag moves 1.3 → 1.4, a minor on D14's
+test: the tenth obligation, the remedy catalogue, is a separate optional interface (D28), so every earlier
+dialect — the reference dialect and the Compute dialect included, both of which decline it — keeps compiling
+and conforming. Both dialect corpora re-emit with the new tag and nothing else, and the corpus format gains
+an optional `remedies` family, omitted when empty.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

@@ -39,7 +39,7 @@ expectation that moved on its own.
 {
   "corpus": "dialect-conformance",
   "corpusVersion": 1,
-  "seamVersion": "1.3",
+  "seamVersion": "1.4",
   "dialect": "<dialect id>",
   "projector":  [ ... ],
   "importer":   [ ... ],
@@ -47,7 +47,8 @@ expectation that moved on its own.
   "gates":      [ ... ],
   "packs":      [ ... ],
   "invariants": [ ... ],
-  "outputs":    [ ... ]
+  "outputs":    [ ... ],
+  "remedies":   [ ... ]
 }
 ```
 
@@ -204,6 +205,27 @@ the manager's write checks accept. A dialect that declines the obligation is rep
 `DIALECT-DESCRIBE-EMPTY`: its description is the empty one, so its documents carry no dialect-owned
 member.
 
+### `remedies` — the remedy catalogue (OPTIONAL, seam 1.4)
+
+```json
+{ "name": "a-wrong-sign",
+  "quantity": "estimate",
+  "expectation": "sign",
+  "remedies": [ "add-a-control" ] }
+```
+
+The tenth obligation (`IRemedyCatalogue`, D51) maps a failure pattern (an expectation kind failing on
+one output quantity) to the remedies expected to repair it, each naming typed moves: a move id the
+dialect owns, made as a `fork` or a `cherryPick`. A branch a hard criterion killed is reached only
+through such a move. Each fixture pins every remedy the catalogue names for one pattern, in catalogue
+order, and three readings must agree; pin a pattern no remedy repairs as well, with an empty list.
+
+The catalogue itself is checked with no fixture: ids distinct, each described, each repairing at least
+one pattern on a quantity the output catalogue declares with a kind it admits, and each naming at least
+one described move with move ids distinct. Like `outputs`, the family is **optional in both
+directions**: a dialect that declines the obligation is reported with a passing check, and a corpus
+carrying remedy fixtures for a dialect that declares no remedies fails `DIALECT-REMEDY-UNDECLARED`.
+
 ### The escape: divergence declarations
 
 An invariant finding is not a veto. A `DivergenceDeclaration` — recorded as an ordinary op on the
@@ -253,6 +275,11 @@ can look up what broke without reading the harness.
 | `DIALECT-DESCRIBE-EMPTY` | a dialect declining the model-description obligation describes the empty description |
 | `DIALECT-DESCRIBE-FAILED` / `-NONDETERMINISTIC` | a dialect implementing it describes every payload it projects, and stably |
 | `DIALECT-DESCRIBE-REFUSED` | the description is one the manager's write checks accept |
+| `DIALECT-REMEDY-DUPLICATE` / `-UNDESCRIBED` | declared remedies have distinct ids and are described |
+| `DIALECT-REMEDY-UNREPAIRABLE` | every remedy repairs a pattern the output catalogue can report |
+| `DIALECT-REMEDY-MOVES` | every remedy names described moves, with distinct ids |
+| `DIALECT-REMEDY-UNDECLARED` | remedy fixtures only exist for a dialect that declares remedies |
+| `DIALECT-REMEDY-DRIFT` / `-NONDETERMINISTIC` | the remedies named for a pattern are what the fixture pins, and stable |
 
 ## Running it
 

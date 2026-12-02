@@ -114,6 +114,33 @@ type AssentRecurrence =
         InTensionIn: SiblingId list
     }
 
+/// Which way round a fit's statistics and its outputs disagree (the tension surface's third axis,
+/// D51). As with `TensionDirection`, neither is the other's error: gates that held over outputs
+/// that failed may be gates asking too little, and outputs that held over a failed gate may be a
+/// gate asking the wrong question.
+type OutputTensionDirection =
+    /// Every gate on the fit held, and a hard or soft criterion on its scorecard failed.
+    | OutputsFailedWhereGatesHeld
+    /// A gate on the fit did not hold, and every hard or soft criterion its scorecard could
+    /// compare passed.
+    | OutputsHeldWhereGatesFailed
+
+/// One state on which the statistical record and the output record disagree, read off ONE fit:
+/// the state's most recent gated outcome and the scorecard judged on that same fit by the current
+/// registration.
+type OutputTension =
+    {
+        State: StateId
+        Direction: OutputTensionDirection
+        Fit: CompositeKey
+        /// The gates on the fit that did not hold, by name. Empty in `OutputsFailedWhereGatesHeld`.
+        FailedGates: string list
+        /// The hard and soft criteria the scorecard records as failed, by id. Empty in
+        /// `OutputsHeldWhereGatesFailed`.
+        FailedCriteria: string list
+        CriteriaHash: string
+    }
+
 /// The consensual axis: derived reads over the assent log, and the gate that builds an
 /// assent op.
 ///
@@ -230,6 +257,88 @@ module PartyAssent =
     /// Every state on which the two axes disagree, in exploration order.
     let tensions (declared: PartyClassId list) (e: Exploration) : AssentTension list =
         Query.states e |> List.choose (tension declared)
+
+    // ---- the third axis: statistics against outputs (D51) ----------------------
+
+    /// Do this state's statistics and outputs disagree, and which way round?
+    ///
+    /// Read off one fit — the most recent outcome that carries gates, and the scorecard recorded
+    /// on that same fit — under the CURRENT registration only, so a card judged by a superseded
+    /// set is no verdict here (the one-set rule of D51). A hard or soft row acts; a report row
+    /// never does, and an unevaluated row is no verdict either way. No gates, no current card, or
+    /// no acting row that could be compared: no tension, for the reason `tension` gives.
+    let outputTension (e: Exploration) (s: SpecState) : OutputTension option =
+        match List.tryLast e.Criteria, List.rev s.Outcomes with
+        | Some registration, latest :: _ when not (List.isEmpty latest.Gates) ->
+            let card =
+                s.Outputs
+                |> List.tryFind (fun o -> o.Key = latest.Key)
+                |> Option.bind (fun o -> o.Scorecard)
+                |> Option.filter (fun c -> c.CriteriaHash = registration.Hash)
+
+            match card with
+            | None -> None
+            | Some card ->
+                let acting =
+                    card.Rows
+                    |> List.filter (fun r ->
+                        match r.Force with
+                        | Report -> false
+                        | Hard
+                        | Soft _ -> true)
+
+                let failedCriteria =
+                    acting
+                    |> List.filter (fun r -> r.Verdict = Fail)
+                    |> List.map (fun r -> r.CriterionId)
+
+                let failedGates =
+                    latest.Gates
+                    |> List.filter (fun g -> not g.Passed)
+                    |> List.map (fun g -> g.Name)
+
+                let tensionOf direction =
+                    Some
+                        { State = s.Id
+                          Direction = direction
+                          Fit = latest.Key
+                          FailedGates = failedGates
+                          FailedCriteria = failedCriteria
+                          CriteriaHash = registration.Hash }
+
+                if List.isEmpty failedGates && not (List.isEmpty failedCriteria) then
+                    tensionOf OutputsFailedWhereGatesHeld
+                elif
+                    not (List.isEmpty failedGates)
+                    && List.isEmpty failedCriteria
+                    && acting |> List.exists (fun r -> r.Verdict = Pass)
+                then
+                    tensionOf OutputsHeldWhereGatesFailed
+                else
+                    None
+        | _ -> None
+
+    /// Every state on which statistics and outputs disagree, in exploration order — reported
+    /// beside `tensions`, never folded into it.
+    let outputTensions (e: Exploration) : OutputTension list =
+        Query.states e |> List.choose (outputTension e)
+
+    /// The one sentence an output tension may be rendered as; it resolves nothing.
+    let describeOutputTension (t: OutputTension) : string =
+        (match t.Direction with
+         | OutputsFailedWhereGatesHeld ->
+             "'"
+             + t.State
+             + "' — every gate held, and the criteria "
+             + String.concat ", " t.FailedCriteria
+             + " failed on its outputs"
+         | OutputsHeldWhereGatesFailed ->
+             "'"
+             + t.State
+             + "' — its outputs met every criterion compared, and the gate(s) "
+             + String.concat ", " t.FailedGates
+             + " did not hold")
+        + ". Statistics and outputs disagree. Nothing here resolves them, and neither reading is the other's error."
 
     // ---- the rendered lines --------------------------------------------------
 
@@ -360,6 +469,11 @@ module PartyAssent =
 
         [ for sibling, e in present f records do
               for t in tensions declared e -> sibling, t ]
+
+    /// Every output tension anywhere in the forest, sibling by sibling (D51).
+    let forestOutputTensions (f: Forest) (records: Map<SiblingId, Exploration>) : (SiblingId * OutputTension) list =
+        [ for sibling, e in present f records do
+              for t in outputTensions e -> sibling, t ]
 
     // ---- the declaration gate ------------------------------------------------
 

@@ -720,6 +720,12 @@ module Wire =
         | CriteriaHashMismatch(stated, minted) ->
             Canonical.typed "criteriaHashMismatch" [ "stated", JStr stated; "minted", JStr minted ]
         | IncompleteReplay id -> Canonical.typed "incompleteReplay" [ "replayId", JStr id ]
+        | KilledByCriterion(id, criterion) ->
+            Canonical.typed "killedByCriterion" [ "stateId", JStr id; "criterion", JStr criterion ]
+        | RemedyMisdirected(id, targets, killedBy) ->
+            Canonical.typed
+                "remedyMisdirected"
+                ([ "stateId", JStr id; "targets", JStr targets ] @ optKey "killedBy" killedBy)
 
     let decodeRejection (el: JVal) : Result<Rejection, string> =
         res {
@@ -776,6 +782,15 @@ module Wire =
                 let! stated = Decode.strField "stated" el
                 let! minted = Decode.strField "minted" el
                 return CriteriaHashMismatch(stated, minted)
+            | "killedByCriterion" ->
+                let! id = Decode.strField "stateId" el
+                let! criterion = Decode.strField "criterion" el
+                return KilledByCriterion(id, criterion)
+            | "remedyMisdirected" ->
+                let! id = Decode.strField "stateId" el
+                let! targets = Decode.strField "targets" el
+                let! killedBy = optStrField "killedBy" el
+                return RemedyMisdirected(id, targets, killedBy)
             | other ->
                 return!
                     unknownTag
@@ -795,7 +810,9 @@ module Wire =
                           "historyCollision"
                           "unknownOutcome"
                           "duplicateOutput"
-                          "criteriaHashMismatch" ]
+                          "criteriaHashMismatch"
+                          "killedByCriterion"
+                          "remedyMisdirected" ]
         }
 
     // ---- the vintage axis ----------------------------------------------------
@@ -1467,17 +1484,134 @@ module Wire =
 
     // ---- curation + proposals -----------------------------------------------
 
+    /// The grounds a pruning verdict carries (D51), as the `grounds` member beside its kind. The
+    /// three bare verdicts carry none, so a record holding only those keeps the bytes it had.
+    let private encodeGrounds (v: CurationVerdict) : (string * JVal) list =
+        let grounds members = [ "grounds", JObj members ]
+
+        match v with
+        | Keep
+        | Kill
+        | Note -> []
+        | KillByCriterion g ->
+            grounds (
+                [ "criterionId", JStr g.CriterionId
+                  "criteriaHash", JStr g.CriteriaHash
+                  "fit", encodeCompositeKey g.Fit ]
+                @ (g.Value |> Option.map (fun v -> "value", encodeQuantityValue v) |> Option.toList)
+                @ (g.Margin |> Option.map (fun m -> "margin", JFloat m) |> Option.toList)
+            )
+        | SetAside g ->
+            grounds
+                [ "dominatedBy", JStr g.DominatedBy
+                  "axes", JArr(g.Axes |> List.map JStr)
+                  "criteriaHash", JStr g.CriteriaHash
+                  "datasetVersion", JStr g.DatasetVersion ]
+        | BudgetExhausted g -> grounds [ "budget", JStr g.Budget; "limit", JFloat g.Limit; "spent", JFloat g.Spent ]
+        | RemedyReentry g ->
+            grounds
+                [ "remedy", JStr g.Remedy
+                  "move", JStr g.Move
+                  "kind", JStr(MoveKind.encode g.Kind)
+                  "criterion", JStr g.Criterion
+                  "child", JStr g.Child ]
+
+    let private decodeCurationVerdict (kind: string) (el: JVal) : Result<CurationVerdict, string> =
+        let grounds () = Decode.getProp "grounds" el
+
+        match kind with
+        | "killByCriterion" ->
+            res {
+                let! g = grounds ()
+                let! criterionId = Decode.strField "criterionId" g
+                let! criteriaHash = Decode.strField "criteriaHash" g
+                let! fitEl = Decode.getProp "fit" g
+                let! fit = decodeCompositeKey fitEl
+                let! value = optField "value" decodeQuantityValue g
+                let! margin = optField "margin" Decode.asFloat g
+
+                return
+                    KillByCriterion
+                        { CriterionId = criterionId
+                          CriteriaHash = criteriaHash
+                          Fit = fit
+                          Value = value
+                          Margin = margin }
+            }
+        | "setAside" ->
+            res {
+                let! g = grounds ()
+                let! dominatedBy = Decode.strField "dominatedBy" g
+                let! axes = listField "axes" Decode.asString g
+                let! criteriaHash = Decode.strField "criteriaHash" g
+                let! datasetVersion = Decode.strField "datasetVersion" g
+
+                return
+                    SetAside
+                        { DominatedBy = dominatedBy
+                          Axes = axes
+                          CriteriaHash = criteriaHash
+                          DatasetVersion = datasetVersion }
+            }
+        | "budgetExhausted" ->
+            res {
+                let! g = grounds ()
+                let! budget = Decode.strField "budget" g
+                let! limit = floatField "limit" g
+                let! spent = floatField "spent" g
+
+                return
+                    BudgetExhausted
+                        { Budget = budget
+                          Limit = limit
+                          Spent = spent }
+            }
+        | "remedyReentry" ->
+            res {
+                let! g = grounds ()
+                let! remedy = Decode.strField "remedy" g
+                let! move = Decode.strField "move" g
+                let! kindText = Decode.strField "kind" g
+                let! moveKind = MoveKind.tryParse kindText
+                let! criterion = Decode.strField "criterion" g
+                let! child = Decode.strField "child" g
+
+                return
+                    RemedyReentry
+                        { Remedy = remedy
+                          Move = move
+                          Kind = moveKind
+                          Criterion = criterion
+                          Child = child }
+            }
+        | "keep"
+        | "kill"
+        | "note" -> CurationVerdict.tryParse kind
+        | other ->
+            unknownTag
+                "curation verdict"
+                other
+                [ "keep"
+                  "kill"
+                  "note"
+                  "killByCriterion"
+                  "setAside"
+                  "budgetExhausted"
+                  "remedyReentry" ]
+
     let encodeCuration (c: CurationRecord) : JVal =
-        JObj
+        JObj(
             [ "verdict", JStr(CurationVerdict.encode c.Verdict)
               "reason", JStr c.Reason
               "curatedBy", JStr c.CuratedBy
               "curatedAt", JStr c.CuratedAt ]
+            @ encodeGrounds c.Verdict
+        )
 
     let decodeCuration (el: JVal) : Result<CurationRecord, string> =
         res {
             let! verdictText = Decode.strField "verdict" el
-            let! verdict = CurationVerdict.tryParse verdictText
+            let! verdict = decodeCurationVerdict verdictText el
             let! reason = Decode.strField "reason" el
             let! curatedBy = Decode.strField "curatedBy" el
             let! curatedAt = Decode.strField "curatedAt" el

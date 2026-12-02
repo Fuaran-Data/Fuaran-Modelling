@@ -29,6 +29,9 @@
     <!-- The vintage axis builds fit submissions (Backend) and rolls a forest's recurrence up
          (Forest), so it follows both; it reads folded records and changes none of them. -->
     <Compile Include="Vintage.fs" />
+    <!-- The front and the recorded pruning (D51) read scorecards (Scoring) and the alternatives
+         rule (Vintage), so they follow both; nothing below the codec needs them. -->
+    <Compile Include="Selection.fs" />
     <!-- Wire encodes the policy + execution-seam records too, so it follows both. -->
     <Compile Include="Wire.fs" />
     <Compile Include="Session.fs" />

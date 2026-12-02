@@ -320,8 +320,9 @@ let writerTests =
 let seamTests =
     testList
         "Specification document / the ninth obligation"
-        [ test "the seam is at 1.3" {
-              Expect.equal SeamVersion.current { Major = 1; Minor = 3 } "a minor: the obligation is optional"
+        [ test "the ninth obligation arrived at 1.3, a minor" {
+              Expect.equal SeamVersion.current.Major 1 "a minor: the obligation is optional"
+              Expect.isGreaterThanOrEqual SeamVersion.current.Minor 3 "the seam carries it from 1.3"
           }
 
           test "the reference dialect describes its format version and nothing else" {

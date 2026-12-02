@@ -1467,3 +1467,104 @@ it did, and rolling a rollback back is the same act again.
 
 The contract pack gains one law, `promotion`, and the procedure names no domain statistic, which a test
 over its source holds.
+
+## D51 — Branch and bound, honestly: a front over statistics and outputs, and pruning as three recorded curation kinds
+
+A search over model space wants to bound: to stop expanding a branch once it cannot lead anywhere. In this
+space a true bound rarely exists. Adding a control can repair a wrong sign, so a branch that fails does not
+prove that its subtree fails, and a search that deletes or silently skips a failing branch has thrown away
+the one place the repair could have been made. So the search prunes in three recorded ways, never by
+deleting (D2), and the comparison it prunes against is a front that names what the evidence cannot
+separate, never a winner (D38). Ten rulings shape it.
+
+**No new op kind.** Each prune is a `Curate` whose verdict carries its grounds: `CurationVerdict` gains
+`KillByCriterion`, `SetAside`, `BudgetExhausted` and `RemedyReentry`, each with a record of what it rests on.
+Curation is already a log (D3), already folded, persisted, replayed and governed, so every prune is too, and
+`ExplorationOp`, `OpKind`, the fold order and the policy table are unchanged. On the wire the grounds are one
+`grounds` object beside the verdict, omitted for the four bare verdicts, so every curation the library wrote
+before encodes to the bytes it did. The builders (`Pruning`) check the grounds against the record and return
+the op; they append nothing.
+
+**A kill by a hard criterion names the criterion and the value, and it stands.** `killByCriterion` builds
+the op only for a hard criterion of the current registration whose row on the branch's most recent scorecard
+on the vintage records a failure; the grounds carry the criterion id, the set's hash, the fit, and the value
+and margin the row read. The fold then holds two things of every replay. A `Keep` cannot lift it
+(`KilledByCriterion`), because the kill is a judgement under rules that were registered before the fit, and
+quietly reversing it would be the rule change D46 requires a reason for. And the branch refuses every move
+into it — fork, cherry-pick, proposal — except the one a remedy grants. A plain `Kill` keeps its meaning: a
+person's verdict, revivable as before.
+
+**Re-entry is through a remedy for that criterion, and it grants one move.** `RemedyReentry` is recorded on
+the killed branch and names the remedy, the move, the move's op kind, the criterion and the id of the one
+child it admits. The fold refuses a re-entry whose criterion is not the kill's (`RemedyMisdirected`), and a
+child id already in the record; it then admits exactly that child, made with exactly that kind of op, and no
+other. The parent stays killed: the repair is a new branch, with its own fit and its own scorecard, and the
+record keeps both. The builder (`reenter`) refuses a remedy the catalogue does not hold, one that repairs no
+failure of the kind the criterion expects, and a move the remedy does not name. Which moves repair which
+failures is model knowledge, so the manager does not hold it: the dialect declares it, and the manager checks
+a re-entry against the declaration and never decides what a move does to a payload.
+
+**The remedy catalogue is the seam's optional tenth obligation, at 1.4.** The phase text numbered it the
+eighth; output projection and model description took the eighth and ninth (D46, D47) before it landed, and
+the obligation is numbered in the order it arrived. `IRemedyCatalogue` is a separate interface (D28): each
+remedy repairs failure patterns — an expectation kind on one of the dialect's output quantities, which the
+quantity must admit — and names typed moves, each a fork or a cherry-pick with an id the dialect owns. A
+dialect written against an earlier minor does not implement it, keeps compiling and keeps conforming; for it
+`Seam.remedies` is empty, so a branch a hard criterion killed is reached by no remedy and stays killed, which
+is what it was before the catalogue existed. The harness gains a `remedies` family: the catalogue's shape
+(ids distinct, each described, each repairable, each naming distinct described moves) and, per corpus
+fixture, the remedies the catalogue must name for a pattern, read three times. A corpus that carries remedy
+fixtures for a dialect that declares none fails, so a declined obligation cannot read as a met one. The
+reference dialect and the Compute dialect decline it and conform; both corpora re-emit with the new tag and
+nothing else.
+
+**Set aside by dominance names the alternative and the axes, and returns by derivation.** `setAside` builds
+the op only for two branches that were alternatives (`Vintage.wereAlternatives`), both compared on the front,
+where the named one dominates the other on every declared axis; the grounds carry the dominating branch, the
+axes, the set's hash and the vintage. The front reads no curation, so a set-aside branch whose domination is
+gone — the rules changed, or new evidence arrived — is on the front again without any op, and
+`setAsideReview` and `returned` say which set-asides still stand. Return is a read, not an act, because the
+condition it depends on is a read: an op recording it would be a second copy of a fact the record already
+holds, and would go stale the moment the evidence moved again.
+
+**Budget exhausted names the budget and the branches left unexpanded, and rejects none.** `budgetExhausted`
+records one curation per branch, each carrying the budget's name, its limit and what was spent, and is
+refused for a budget with no name or one that has not run out. Such a branch is not killed — `isKilled` is
+false, and the front still compares it — because running out of budget is a fact about the search, not about
+the branch. `unexpanded` lists them with their budget, so a report says what was not looked at.
+
+**The front is what no eligible alternative dominates under the declared criteria, and is never called
+best.** A `FrontDeclaration` names the vintage, the statistical axes (a diagnostic, the direction it improves
+in, and its unit, D40) and an optional tie-break; the other axes are the current registration's soft
+criteria, each read as its row's margin. A branch is compared only when it is fitted on the vintage, the
+vintage is not its first (in-sample, D32), every gate on that fit held, its scorecard on that fit was judged
+by the current registration, no hard criterion failed, and every axis reads finite and in its unit. Report
+criteria inform and are not axes. Everything else is named with its reason in `Excluded`, never dropped. A
+branch dominates another when it is at least as far inside on every axis and further on one; the members are
+the compared branches nothing dominates, and the dominated name every branch that dominates them. The
+vocabulary is the relation's: "not dominated under the declared criteria". A test over the front's own field
+and case names, and over its one sentence, holds the indistinguishability ban list against it (D38), less
+"score", which is D46's name for a judged output record. `counts` gives, per criterion, the branches its kills
+name and the branches it demoted — on the front read without it and not on the front read with it — so a
+result can say how much of it each criterion made.
+
+**A tie-break proposes and resolves nothing.** A declared `Lexicographic` or `Weighted` tie-break fills
+`Proposed` with the one member it separates from the rest, or with nothing when it separates none; the
+members, the dominated and the excluded are exactly what they are without it. The choice between members is a
+person's, recorded through assent (D36), and the front's sentence says so.
+
+**One set judges a comparison, and a front is per sibling.** Comparing scorecards judged by different
+criteria sets is not yet defined in this library (a later phase, data#47, defines it); until it is, dominance, the counts, the kills a count
+reads and the third tension axis all read scorecards judged by the current registration only, and a card
+judged by a superseded set is excluded as `NotJudgedUnderCurrentRules`, naming the set that did judge it. The
+second ruling settles whether a forest's invariants are an axis. They are not: `forestFronts` reads one front
+per sibling. A front whose membership depended on a finding about another sibling's record would let one
+sibling's evidence move another's position, which D26 rules out; and an invariant finding is binary and is
+downgraded by a declared divergence (D27), not graded, so it has no margin to compare along. The invariants
+stay where they are read, beside the fronts.
+
+**The tension surface gains a third axis, statistics against outputs.** `PartyAssent.outputTension` reads
+one fit — the most recent gated outcome and the scorecard judged on that same fit by the current
+registration — and reports when every gate held while a hard or soft criterion failed, or when a gate failed
+while every acting criterion that could be compared passed. As with D37's two axes neither side is the
+other's error, nothing is folded into the existing tensions, and a report row acts on neither.

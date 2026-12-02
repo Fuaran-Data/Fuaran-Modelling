@@ -221,6 +221,28 @@ let corpusTests =
                   | Error refusal -> Expect.equal (Some refusal.RejectClass) v.Reject v.Id
           }
 
+          test "the submission and query classes §5.3 and §5.5 name are each refused under their own class" {
+              // data#51 (D55) — §7.9 tabulated neither, so a reader could refuse either under
+              // another name and pass. The cursor class stays out: no document provokes it.
+              let classes =
+                  [ RejectClass.submissionGateDuplicate, "fit-submission/reject-gate-duplicate"
+                    RejectClass.queryStatusUnknown, "registry-query/reject-status-unknown" ]
+
+              let vectors = (SpecCorpus.manifest ()).Vectors
+
+              for expected, id in classes do
+                  let v = vectors |> List.find (fun v -> v.Id = id)
+                  Expect.equal v.Reject (Some expected) (id + " names its class")
+
+                  match Codec.read (SpecCorpus.load v) with
+                  | Ok _ -> failtestf "%s was read; it must be refused" id
+                  | Error refusal -> Expect.equal refusal.RejectClass expected id
+
+              Expect.isFalse
+                  (vectors |> List.exists (fun v -> v.Reject = Some RejectClass.queryCursorInvalid))
+                  "query-cursor-invalid has no vector: a cursor is refused against the executor's state"
+          }
+
           test "a scorecard carries the verdicts it was given and recomputes none of them" {
               // §5.9 — the verdict is the judging party's. A hard failure, its source and
               // strength, and the unevaluated rows each read back exactly as written;

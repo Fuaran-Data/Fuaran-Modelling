@@ -1844,3 +1844,27 @@ and a migration, run against the reference dialect, a stale-seam mutant and the 
 dialect whose `Mint` disagrees). The dialect corpus gains the readable-body checks
 (`DIALECT-RENDER-DECLINED`, `-FAILED`, `-NONDETERMINISTIC`) and re-emits with the new seam tag. Nothing on
 the document's wire moves: the document version stays 1 and no member is added.
+
+## D55 — Every reject class the specification tabulates has a vector; a class no document provokes is named, not tabulated
+
+The specification's §5.3 and §5.5 named three reject classes this library's `Codec.RejectClass` carries,
+`submission-gate-duplicate`, `query-status-unknown` and `query-cursor-invalid`, and §7.9 tabulated none
+of them, so the corpus could not tell a reader that refused them under another name from one that refused
+them correctly. Three rulings follow (data#51).
+
+**Two of the three are document-detectable, and now have a row and a vector.** A submission with two gates
+of one name and a query naming a status §7.7 does not register are each refused by rule, and this
+library already refused both under their own class; the corpus run certifies them against the re-pinned
+manifest. The status vector names a lexically sound status, so only the registry refuses it: §7.7 is open
+for addition, and the schema enforces only the lexical rule.
+
+**`query-cursor-invalid` and `vintage-content-ref-mismatch` have neither, by design.** A cursor is opaque
+and is refused against the cursors the executor issued; a carried content ref is refused against the
+executor's own resolution. A reject vector is one document, so neither can be one, and §7.9 says so rather
+than leaving the absence to be rediscovered. This library's reader refuses neither, because neither is a
+property of the document it reads: both belong to the executor behind the port.
+
+**The specification now checks its own coverage.** Its validator refuses a §7.9 row with no vector and a
+reject vector naming no row, so a class the text names and tabulates cannot again go unexercised. Nothing
+moves on the wire: no vector, digest or fixture changed, and the manifest pin moved only for the two added
+lines.

@@ -157,7 +157,7 @@ module Conformance =
     /// vectors, and re-pin in the same commit. A pin advanced by itself is a snapshot
     /// that has stopped being one.
     let pinnedManifestDigest =
-        "139f25b2dac1886e006f01f0152f66834a0a85bf4a320dc5b20324444c8af23a"
+        "3da3fce19f7403c5a87eb89bf16dbfbc02eeb78e9cb466575e1ed19c3432505a"
 
     /// The families this snapshot implements. A manifest naming one that is not here
     /// is a specification that grew a shape the mirror does not model.

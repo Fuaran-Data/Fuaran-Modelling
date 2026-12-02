@@ -296,10 +296,12 @@ module Bridge =
         | Fuaran.Modelling.Distribution buckets -> ValueDistribution buckets
         | Fuaran.Modelling.Categorical label -> ValueCategorical label
 
+    /// The record's empty scope is the whole model, which the wire says by omission.
+    let private toWireScope (scope: string) : string option = if scope = "" then None else Some scope
+
     let private toWireQuantity (q: Fuaran.Modelling.Quantity) : Quantity =
         { Name = q.Name
-          // The record's empty scope is the whole model, which the wire says by omission.
-          Scope = if q.Scope = "" then None else Some q.Scope
+          Scope = toWireScope q.Scope
           Unit = q.Unit |> Option.map Unit.render
           Value = toWireQuantityValue q.Value }
 
@@ -324,7 +326,15 @@ module Bridge =
             | Fuaran.Modelling.Fail -> VerdictFail
             | Fuaran.Modelling.Unevaluated reason -> VerdictUnevaluated reason
           Value = r.Value |> Option.map toWireQuantityValue
-          Margin = r.Margin }
+          Margin = r.Margin
+          // The quantity the row read (D56), addressed and stated in a unit as the snapshot's own.
+          Quantity =
+            r.Quantity
+            |> Option.map (fun q ->
+                ({ Name = q.Name
+                   Scope = toWireScope q.Scope
+                   Unit = q.Unit |> Option.map Unit.render }
+                : QuantityRef)) }
 
     /// Every real a value carries, each named by where it stands.
     let private realsOf (owner: string) (v: QuantityValue) : (string * float) list =

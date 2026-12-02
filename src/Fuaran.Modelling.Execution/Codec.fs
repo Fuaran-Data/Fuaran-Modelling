@@ -62,6 +62,7 @@ module RejectClass =
     let scorecardCriterionDuplicate = "scorecard-criterion-duplicate"
     let scorecardUnevaluatedMargin = "scorecard-unevaluated-margin"
     let scorecardVocabularyUnknown = "scorecard-vocabulary-unknown"
+    let scorecardUnitInvalid = "scorecard-unit-invalid"
 
     /// The one class a submitter rather than an executor must catch (§2, §4.5).
     let submissionSpecHashNonCanonical = "submission-spec-hash-non-canonical"
@@ -424,6 +425,10 @@ module Codec =
              | VerdictPass
              | VerdictFail -> [])
 
+    /// The quantity a row read (§5.9): `scope` and `unit` late, exactly as on a quantity.
+    let encodeQuantityRef (q: QuantityRef) : Doc =
+        DRec([ "name", DStr q.Name ] @ lateText "scope" q.Scope @ lateText "unit" q.Unit)
+
     let encodeScoreRow (r: ScoreRow) : Doc =
         DRec(
             [ "criterionId", DStr r.CriterionId
@@ -433,6 +438,7 @@ module Codec =
               "verdict", encodeVerdict r.Verdict ]
             @ late "value" (r.Value |> Option.map encodeQuantityValue)
             @ late "margin" (r.Margin |> Option.map DReal)
+            @ late "quantity" (r.Quantity |> Option.map encodeQuantityRef)
         )
 
     let encodeScorecard (c: Scorecard) : Doc =
@@ -980,6 +986,18 @@ module Codec =
             | other -> return! Error("unknown verdict kind '" + other + "' (§7.10)")
         }
 
+    let private decodeQuantityRef (v: JsonValue) : Result<QuantityRef, string> =
+        res {
+            let! name = field "name" asNonEmpty v
+            let! scope = lateField "scope" asNonEmpty v
+            let! unit = lateField "unit" asString v
+
+            return
+                { Name = name
+                  Scope = scope
+                  Unit = unit }
+        }
+
     let private decodeScoreRow (v: JsonValue) : Result<ScoreRow, string> =
         res {
             let! criterionId = field "criterionId" asNonEmpty v
@@ -990,6 +1008,7 @@ module Codec =
             let! verdict = field "verdict" decodeVerdict v
             let! value = lateField "value" decodeQuantityValue v
             let! margin = lateField "margin" asReal v
+            let! quantity = lateField "quantity" decodeQuantityRef v
 
             return
                 { CriterionId = criterionId
@@ -998,7 +1017,8 @@ module Codec =
                   Strength = strength
                   Verdict = verdict
                   Value = value
-                  Margin = margin }
+                  Margin = margin
+                  Quantity = quantity }
         }
 
     let private decodeScorecard (v: JsonValue) : Result<Scorecard, string> =
@@ -1264,17 +1284,30 @@ module Codec =
                 | VerdictUnevaluated _, Some _ -> true
                 | _ -> false)
 
+        // §5.9 — the unit a row names for its quantity is compared as text with the
+        // snapshot's, so it is the one canonical text of its unit (§3.5).
+        let unitInvalid =
+            c.Rows
+            |> List.tryPick (fun r ->
+                r.Quantity
+                |> Option.bind (fun q -> q.Unit)
+                |> Option.bind (fun u ->
+                    match UnitText.check u with
+                    | Ok() -> None
+                    | Error e -> Some("criterion '" + r.CriterionId + "' names its quantity's unit as " + e)))
+
         match checkAddress RejectClass.scorecardCompositeKeyMismatch c.CompositeKeyHash c.CompositeKey with
         | Error e -> Error e
         | Ok() ->
-            match duplicate, marginOnUnevaluated with
-            | Some(id, _), _ ->
+            match duplicate, marginOnUnevaluated, unitInvalid with
+            | Some(id, _), _, _ ->
                 let detail = "criterion '" + id + "' has more than one row"
                 refuse RejectClass.scorecardCriterionDuplicate (InvalidSubmission detail) detail
-            | None, Some r ->
+            | None, Some r, _ ->
                 let detail = "criterion '" + r.CriterionId + "' is unevaluated and carries a margin"
                 refuse RejectClass.scorecardUnevaluatedMargin (InvalidSubmission detail) detail
-            | None, None -> validateVintage c.CompositeKey.Vintage
+            | None, None, Some detail -> refuse RejectClass.scorecardUnitInvalid (InvalidSubmission detail) detail
+            | None, None, None -> validateVintage c.CompositeKey.Vintage
 
     /// The two CLOSED vocabularies inside a submission, checked against the raw
     /// document before it is decoded into the mirror.

@@ -1868,3 +1868,48 @@ property of the document it reads: both belong to the executor behind the port.
 reject vector naming no row, so a class the text names and tabulates cannot again go unexercised. Nothing
 moves on the wire: no vector, digest or fixture changed, and the manifest pin moved only for the two added
 lines.
+
+## D56 — A scorecard row names the quantity it read, by its address in the snapshot and its unit, as a late member
+
+A row recorded a criterion's verdict, value and margin (D46) and not which quantity of the snapshot it read,
+or in what unit. A reader holding a scorecard and a snapshot could join a row to its quantity only through
+the criteria set the card cites, and a host that reads scorecards over the execution wire may not hold
+that set (D48 left this open as a later late member). Four rulings (data#53).
+
+**The row names the quantity it read, and only that.** `ScoreRow.Quantity` is a `QuantityRef`: the
+quantity's `Name` and `Scope`, which address it in the snapshot, and its `Unit`, which is the unit of the
+row's value and margin. Scoring fills it from the read itself, the same read that fills `Value`, so a row
+names a quantity exactly where it shows a value: a row whose quantity was absent, was stated in another
+unit than the criterion, or that read an ordering over several scopes names none. It is the snapshot's
+quantity, not the criterion's restatement of it, so a shape row, which reads a label without comparing
+units, names the unit the quantity states. Nothing reads the member to reach a verdict; it is a reference,
+carried.
+
+**On both wires it is optional and late.** The core codec writes a `quantity` key, `{name, scope, unit}`
+with scope and unit omitted where a quantity's would be, and omits the key where the row names nothing, so
+a row scored before this change keeps its bytes; tests pin both cases. The specification's §5.9 adds the
+same member to `scoreRow` as a late `quantityRef`, last in the row, with a new round-trip vector,
+`scorecard/scorecard-quantity`, emitted by the emitter, and one new reject class, `scorecard-unit-invalid`,
+for a unit that is not canonical unit text: the unit is compared as text with the snapshot's, so two texts
+for one unit would break the join the member exists for. No existing vector moved. The mirror reads and
+writes it, the bridge projects it (the whole model's empty scope by omission, a unit by its canonical
+text), and the bridge reproduces the new vector from a card `Criteria.evaluate` scored.
+
+**A row without it names nothing, and a reader does not guess.** Such a row is joined to its quantity only
+through the criteria set its card cites, by a reader that holds that set; it is never joined by its
+criterion id, by a value that happens to match, or by another row. This library's reader keeps `None`, and
+its projection writes nothing.
+
+**The routine citation is not the same change, and is not made here.** D53 put a routine reference on each
+quantity and routine citations on each row, and the bridge drops both, because the wire has no member for
+either. They were weighed as one optional-member change with this one and are not: a citation carries a
+routine reference and a status, and the wire has a shape for neither, so it needs a reference shape and a
+closed status vocabulary of its own (§7.10, with its reject class); and what a row cites is the routine
+behind the quantity it read, which the snapshot's own quantity would carry first, in the output-snapshot
+family. That is one later change across both families, not a second member on the row. The bridge keeps
+dropping both until it is made.
+
+In the types the change is breaking: `ScoreRow` gains a field in both the manager and the execution
+package, and each gains a `QuantityRef` record. The contract pack's two pins on a scored card move to
+carry the member, the specification-document corpus re-emits with it, and the execution tier's manifest
+pin moves with the specification it snapshots.

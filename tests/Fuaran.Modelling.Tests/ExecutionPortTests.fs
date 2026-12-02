@@ -1096,7 +1096,8 @@ let private row id verdict margin : Fuaran.Modelling.ScoreRow =
       Verdict = verdict
       Value = Some(Fuaran.Modelling.Scalar 1.25)
       Margin = margin
-      Routines = [] }
+      Routines = []
+      Quantity = None }
 
 /// A record about `pinnedKey`'s fit, in the dialect's order rather than the wire's.
 let private outputRecord: Fuaran.Modelling.OutputRecord =

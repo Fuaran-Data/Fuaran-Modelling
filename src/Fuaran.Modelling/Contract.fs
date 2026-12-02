@@ -1023,9 +1023,9 @@ module Contract =
           "[{\"expectation\":{\"$type\":\"sign\",\"polarity\":\"positive\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c1\",\"quantity\":\"estimate\",\"source\":\"fixture-source\",\"strength\":\"typical\"}]"
           Criteria.hash [ criterion ], "4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f"
           // A scorecard row shows its source and strength beside its verdict, value and margin,
-          // whatever its force (M5).
+          // whatever its force (M5), and names the quantity it read (D56).
           Wire.renderScorecard (Criteria.evaluate Criteria.noBaselines [ criterion ] outputSnapshot),
-          "{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]}"
+          "{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"quantity\":{\"name\":\"estimate\"},\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]}"
           // An output record judged by no set carries no `scorecard` key.
           Canonical.write Rendering.CrossHost (Wire.encodeOutputRecord { outputRecord with Scorecard = None }),
           "{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}}"
@@ -1074,7 +1074,7 @@ module Contract =
                       { outputRecord with
                           Rescored = Some "the routine was re-validated" } }
           ),
-          "{\"$type\":\"rescore\",\"record\":{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"rescored\":\"the routine was re-validated\",\"scorecard\":{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]},\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}},\"stateId\":\"s1\"}" ]
+          "{\"$type\":\"rescore\",\"record\":{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"rescored\":\"the routine was re-validated\",\"scorecard\":{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"quantity\":{\"name\":\"estimate\"},\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]},\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}},\"stateId\":\"s1\"}" ]
 
     // ---- laws ----------------------------------------------------------------
 

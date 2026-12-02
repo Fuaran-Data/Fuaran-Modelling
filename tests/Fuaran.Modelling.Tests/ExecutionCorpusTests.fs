@@ -203,7 +203,8 @@ let corpusTests =
                     RejectClass.scorecardCompositeKeyMismatch
                     RejectClass.scorecardCriterionDuplicate
                     RejectClass.scorecardUnevaluatedMargin
-                    RejectClass.scorecardVocabularyUnknown ]
+                    RejectClass.scorecardVocabularyUnknown
+                    RejectClass.scorecardUnitInvalid ]
 
               let rejects =
                   (SpecCorpus.manifest ()).Vectors
@@ -271,6 +272,42 @@ let corpusTests =
                   | VerdictUnevaluated _ ->
                       Expect.isNone r.Margin (r.CriterionId + ": no margin where nothing was compared")
                   | other -> failtestf "%s: expected unevaluated, got %A" r.CriterionId other
+          }
+
+          test "a row that names its quantity joins the snapshot without the criteria set" {
+              // §5.9 (D56) — `(compositeKeyHash, name, scope)` addresses one value of the
+              // snapshot of the same fit, so the join needs nothing but the two documents.
+              let m = SpecCorpus.manifest ()
+
+              let read id =
+                  Codec.read (SpecCorpus.load (m.Vectors |> List.find (fun v -> v.Id = id)))
+
+              match read "scorecard/scorecard-quantity", read "output-snapshot/snapshot" with
+              | Ok(ScorecardDoc card), Ok(OutputSnapshotDoc snapshot) ->
+                  Expect.equal card.CompositeKeyHash snapshot.CompositeKeyHash "both are about one fit"
+
+                  let named = card.Rows |> List.filter (fun r -> r.Quantity.IsSome)
+                  Expect.equal named.Length 3 "three rows name a quantity"
+
+                  for r in named do
+                      let q = r.Quantity.Value
+
+                      match
+                          snapshot.Quantities
+                          |> List.filter (fun x -> x.Name = q.Name && x.Scope = q.Scope)
+                      with
+                      | [ found ] ->
+                          Expect.equal (Some found.Value) r.Value (r.CriterionId + ": the row shows that value")
+                          Expect.equal found.Unit q.Unit (r.CriterionId + ": in that unit")
+                      | other -> failtestf "%s joins %d quantities" r.CriterionId other.Length
+
+                  let unnamed = card.Rows |> List.filter (fun r -> r.Quantity.IsNone)
+
+                  Expect.equal
+                      (unnamed |> List.map (fun r -> r.CriterionId))
+                      [ "intercept-band" ]
+                      "the row that read nothing names nothing"
+              | other -> failtestf "unexpected reads: %A" other
           } ]
 
 [<Tests>]
@@ -472,7 +509,8 @@ let private vectorRecord (key: CompositeKey) (recordedAt: string) : Fuaran.Model
           Verdict = verdict
           Value = Some value
           Margin = margin
-          Routines = [] }
+          Routines = []
+          Quantity = None }
 
     { Key = Bridge.toManagerKey key
       Snapshot =
@@ -575,6 +613,76 @@ let bridgeVectorTests =
                       (Codec.render (OutputSnapshotDoc s))
                       (vectorText "output-snapshot/snapshot-empty")
                       "an empty list, never an omission"
+          }
+
+          test "a card the manager scored names each quantity it read, and projects to scorecard/scorecard-quantity" {
+              // D56 end to end: `Criteria.evaluate` fills each row's quantity from the read it
+              // made, the bridge carries it, and the bytes are the specification's vector. The
+              // row stated in grams over a quantity in kilograms read nothing and names nothing.
+              let key = outcomeKey ()
+              let record = vectorRecord key "2026-10-13T08:07:05+00:00"
+
+              let criterion id quantity scope unit expectation force source strength : Fuaran.Modelling.Criterion =
+                  { Id = id
+                    Quantity = quantity
+                    Scope = scope
+                    Unit = unit |> Option.bind managerUnit
+                    Expectation = expectation
+                    Force = force
+                    Source = Fuaran.Modelling.SourceRef source
+                    Strength = strength
+                    Routine = None }
+
+              let set =
+                  [ criterion
+                        "uplift-band"
+                        "uplift"
+                        "promotion"
+                        (Some "c[GBP]")
+                        (Fuaran.Modelling.Band(2.25, 3.5))
+                        Fuaran.Modelling.Hard
+                        "experiment:2026-q2"
+                        Fuaran.Modelling.Typical
+                    criterion
+                        "seasonality-shape"
+                        "seasonality"
+                        ""
+                        None
+                        (Fuaran.Modelling.Shape "weekly")
+                        Fuaran.Modelling.Report
+                        "modeller"
+                        Fuaran.Modelling.Weak
+                    criterion
+                        "intercept-band"
+                        "intercept"
+                        ""
+                        (Some "g")
+                        (Fuaran.Modelling.Band(0.0, 20000.0))
+                        Fuaran.Modelling.Hard
+                        "norm:intercept"
+                        Fuaran.Modelling.Firm
+                    criterion
+                        "elasticity-price-sign"
+                        "elasticity"
+                        "price"
+                        (Some "1")
+                        (Fuaran.Modelling.Sign Fuaran.Modelling.Negative)
+                        Fuaran.Modelling.Hard
+                        "norm:price-response"
+                        Fuaran.Modelling.Firm ]
+
+              let card =
+                  { Fuaran.Modelling.Criteria.evaluate Fuaran.Modelling.Criteria.noBaselines set record.Snapshot with
+                      // The vector's set identity is an opaque label (§5.9), not this set's hash.
+                      CriteriaHash = "97932203695c7207b7d6b1848dc81bfc6178342fe6aeabaeac1d326947728a09" }
+
+              match Bridge.toWireScorecard key { record with Scorecard = Some card } with
+              | Ok(Some c) ->
+                  Expect.equal
+                      (Codec.render (ScorecardDoc c))
+                      (vectorText "scorecard/scorecard-quantity")
+                      "byte for byte, each row naming what it read"
+              | other -> failtestf "expected a scorecard, got %A" other
           }
 
           test "the manager's own key would address another fit, which is why the projection is handed the wire's" {

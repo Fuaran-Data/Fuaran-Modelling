@@ -281,6 +281,20 @@ readable body, is a separate optional interface (D28), so every earlier dialect 
 included, which declines it — keeps compiling and conforming. Both dialect corpora re-emit with the new tag
 and nothing else, and a fourth corpus, `recreate.json`, joins them. The execution package is unchanged.
 
+The same draft then carries the quantity a scorecard row read
+([D56](DECISIONS.md#d56--a-scorecard-row-names-the-quantity-it-read-by-its-address-in-the-snapshot-and-its-unit-as-a-late-member)),
+and it is breaking in the types and additive on the wire. `ScoreRow` gained a field (`Quantity`) in both
+the manager and the execution package, so a full-literal construction of a row stops compiling; each
+package gained a `QuantityRef` record, and `Codec.RejectClass` one class (`scorecardUnitInvalid`), a name a
+reader may now see in a refusal. One behaviour moved: `Criteria.evaluate` and `evaluateUnder` now fill the
+member wherever a row shows a value, so a card scored by this build writes a `quantity` key a card scored
+before it did not, which is why the contract pack's two pins on a scored card moved and the
+specification-document corpus re-emits. A row that names nothing encodes to the bytes it did, which a byte
+pin asserts. The execution tier's manifest pin moved in the same commit, because the specification it
+snapshots added the late member, a vector and a reject class, and no existing vector moved. The surface
+guard is expected to read both packages' change as breaking: a record field added. It rides the draft on
+the reasoning above. The seam tag is unchanged at 1.6: nothing is asked of a dialect.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

@@ -554,6 +554,126 @@ let codecTests =
               Expect.isFalse (bytes.Contains "\"criteria\"") "no criteria key"
           } ]
 
+// ---- the row names the quantity it read (D56) -------------------------------
+
+[<Tests>]
+let quantityRefTests =
+    testList
+        "Criteria / a row names the quantity it read"
+        [ test "a row that read one quantity names it, in the quantity's scope and unit, beside its value" {
+              let c =
+                  { criterion "a" (Band(0.0, 2.0)) Hard with
+                      Scope = "part-b"
+                      Unit = Some kg }
+
+              let row =
+                  rowOf
+                      c
+                      Criteria.noBaselines
+                      (snapshotOf
+                          [ { quantity "estimate" "part-b" (Scalar 1.5) with
+                                Unit = Some kg } ])
+
+              Expect.equal row.Verdict Pass "judged"
+
+              Expect.equal
+                  row.Quantity
+                  (Some
+                      { Name = "estimate"
+                        Scope = "part-b"
+                        Unit = Some kg })
+                  "the quantity it read"
+          }
+
+          test "a row names a quantity exactly where it shows a value" {
+              let shapeOverNumber = criterion "s" (Shape "flat") Report
+
+              let rows =
+                  [ rowOf (criterion "absent" (Sign Positive) Hard) Criteria.noBaselines (snapshotOf [])
+                    rowOf
+                        { criterion "other-unit" (Sign Positive) Hard with
+                            Unit = Some kg }
+                        Criteria.noBaselines
+                        (reads 1.0)
+                    rowOf (criterion "o" (Ordering [ "x"; "y" ]) Hard) Criteria.noBaselines (reads 1.0)
+                    rowOf shapeOverNumber Criteria.noBaselines (reads 1.0)
+                    rowOf (criterion "stable" (Stability(0.1, LiveModel)) Hard) Criteria.noBaselines (reads 1.0)
+                    rowOf
+                        (criterion "spread" (Band(0.0, 1.0)) (Soft 1.0))
+                        Criteria.noBaselines
+                        (snapshotOf [ quantity "estimate" "" (Distribution(Map.ofList [ "p50", 0.5 ])) ]) ]
+
+              for r in rows do
+                  Expect.equal
+                      r.Quantity.IsSome
+                      r.Value.IsSome
+                      (r.CriterionId + ": a name where, and only where, a value")
+
+              Expect.equal
+                  (rows
+                   |> List.filter (fun r -> r.Quantity.IsSome)
+                   |> List.map (fun r -> r.CriterionId))
+                  [ "s"; "stable"; "spread" ]
+                  "an absent quantity, another unit and an ordering read no one quantity"
+          }
+
+          test "a shape row names the unit the quantity states, which it reads without comparing" {
+              let row =
+                  rowOf
+                      (criterion "s" (Shape "flat") Report)
+                      Criteria.noBaselines
+                      (snapshotOf
+                          [ { quantity "estimate" "" (Categorical "flat") with
+                                Unit = Some kg } ])
+
+              Expect.equal (row.Quantity |> Option.bind (fun q -> q.Unit)) (Some kg) "the quantity's unit"
+          }
+
+          test "the row's quantity rides the codec, and a row without one keeps its bytes" {
+              let card = Criteria.evaluate Criteria.noBaselines hardSet (reads 0.5)
+
+              let bare =
+                  { card with
+                      Rows = card.Rows |> List.map (fun r -> { r with Quantity = None }) }
+
+              let hash = Criteria.hash hardSet
+
+              // The bytes a row wrote before it named its quantity, unchanged.
+              Expect.equal
+                  (Wire.renderScorecard bare)
+                  ("{\"criteriaHash\":\""
+                   + hash
+                   + "\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"source\":\"source-of-c1\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]}")
+                  "a row without the member"
+
+              Expect.equal
+                  (Wire.renderScorecard card)
+                  ("{\"criteriaHash\":\""
+                   + hash
+                   + "\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"quantity\":{\"name\":\"estimate\"},\"source\":\"source-of-c1\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]}")
+                  "a row naming a whole-model quantity with no unit"
+
+              let scoped =
+                  { card with
+                      Rows =
+                          card.Rows
+                          |> List.map (fun r ->
+                              { r with
+                                  Quantity =
+                                      Some
+                                          { Name = "estimate"
+                                            Scope = "part-b"
+                                            Unit = Some kg } }) }
+
+              Expect.stringContains
+                  (Wire.renderScorecard scoped)
+                  "\"quantity\":{\"name\":\"estimate\",\"scope\":\"part-b\",\"unit\":\"kg\"}"
+                  "scope and unit where there are some"
+
+              for c in [ bare; card; scoped ] do
+                  Expect.equal (Wire.parseScorecard (Wire.renderScorecard c)) (Ok c) "round-trips"
+          } ]
+
 // ---- the criteria-aware set ------------------------------------------------
 
 let private setFixture () =

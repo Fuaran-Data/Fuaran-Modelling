@@ -199,6 +199,22 @@ type Verdict =
     /// as a pass or as a failure.
     | Unevaluated of reason: string
 
+/// The quantity a scorecard row read (D56): its name and scope, which address it in the output
+/// snapshot, and the unit it is stated in, which is the unit of the row's value and margin.
+type QuantityRef =
+    { Name: string
+      Scope: string
+      Unit: UnitOfMeasure option }
+
+[<RequireQualifiedAccess>]
+module QuantityRef =
+
+    /// The reference to a quantity a snapshot reports.
+    let ofQuantity (q: Quantity) : QuantityRef =
+        { Name = q.Name
+          Scope = q.Scope
+          Unit = q.Unit }
+
 /// One row of a scorecard. Every row shows the criterion's source and strength, so a
 /// reader of a hard criterion's verdict can see what the verdict rests on (M5).
 type ScoreRow =
@@ -218,6 +234,10 @@ type ScoreRow =
         /// judged (D53). Empty where the quantities cite none, or the card was judged without the
         /// routine register.
         Routines: RoutineCitation list
+        /// The quantity the row read, where it read one: present exactly where `Value` is, so a
+        /// reader joins the row to its quantity without the criteria set (D56). Omitted on the
+        /// wire when absent, so a row scored before it existed keeps its bytes.
+        Quantity: QuantityRef option
     }
 
 /// What a criteria set said about one output snapshot, stamped with the hash of the set
@@ -552,21 +572,24 @@ module Criteria =
             | [] -> Error "no sibling was supplied to compare against"
             | xs -> Ok xs
 
-    let private row (c: Criterion) (verdict: Verdict) (value: QuantityValue option) (margin: float option) : ScoreRow =
+    /// A row over the one quantity it read, where it read one: the row shows that quantity's value
+    /// and names it (D56), both from the same read, so neither appears without the other.
+    let private row (c: Criterion) (verdict: Verdict) (read: Quantity option) (margin: float option) : ScoreRow =
         { CriterionId = c.Id
           Force = c.Force
           Source = c.Source
           Strength = c.Strength
           Verdict = verdict
-          Value = value
+          Value = read |> Option.map (fun q -> q.Value)
           Margin = margin
-          Routines = [] }
+          Routines = []
+          Quantity = read |> Option.map QuantityRef.ofQuantity }
 
-    let private judged (c: Criterion) (value: QuantityValue option) (margin: float) (passes: bool) : ScoreRow =
-        row c (if passes then Pass else Fail) value (Some margin)
+    let private judged (c: Criterion) (read: Quantity option) (margin: float) (passes: bool) : ScoreRow =
+        row c (if passes then Pass else Fail) read (Some margin)
 
-    let private unevaluated (c: Criterion) (value: QuantityValue option) (reason: string) : ScoreRow =
-        row c (Unevaluated reason) value None
+    let private unevaluated (c: Criterion) (read: Quantity option) (reason: string) : ScoreRow =
+        row c (Unevaluated reason) read None
 
     /// One criterion against one snapshot.
     let evaluateOne (baselines: Baselines) (snapshot: OutputSnapshot) (c: Criterion) : ScoreRow =
@@ -597,28 +620,28 @@ module Criteria =
             | Error reason -> unevaluated c None reason
             | Ok q ->
                 match q.Value with
-                | Categorical label -> row c (if label = shapeId then Pass else Fail) (Some q.Value) None
-                | _ -> unevaluated c (Some q.Value) "a shape expectation reads a label, and the quantity is a number"
+                | Categorical label -> row c (if label = shapeId then Pass else Fail) (Some q) None
+                | _ -> unevaluated c (Some q) "a shape expectation reads a label, and the quantity is a number"
         | expectation ->
             match read c snapshot c.Scope with
             | Error reason -> unevaluated c None reason
             | Ok q ->
-                let value = Some q.Value
+                let quantity = Some q
 
                 match expectation, q.Value with
-                | Sign Positive, Scalar v -> judged c value v (v > 0.0)
-                | Sign Negative, Scalar v -> judged c value (-v) (v < 0.0)
-                | Sign Positive, Interval(low, _) -> judged c value low (low > 0.0)
-                | Sign Negative, Interval(_, high) -> judged c value (-high) (high < 0.0)
+                | Sign Positive, Scalar v -> judged c quantity v (v > 0.0)
+                | Sign Negative, Scalar v -> judged c quantity (-v) (v < 0.0)
+                | Sign Positive, Interval(low, _) -> judged c quantity low (low > 0.0)
+                | Sign Negative, Interval(_, high) -> judged c quantity (-high) (high < 0.0)
                 | Band(low, high), Scalar v ->
                     let m = min (v - low) (high - v)
-                    judged c value m (m >= 0.0)
+                    judged c quantity m (m >= 0.0)
                 | Band(low, high), Interval(l, h) ->
                     let m = min (l - low) (high - h)
-                    judged c value m (m >= 0.0)
+                    judged c quantity m (m >= 0.0)
                 | Stability(maxMove, against), Scalar v ->
                     match baselineSnapshots baselines against with
-                    | Error reason -> unevaluated c value reason
+                    | Error reason -> unevaluated c quantity reason
                     | Ok baselineSet ->
                         let others =
                             baselineSet |> List.map (fun b -> read c b c.Scope |> Result.bind scalar)
@@ -630,7 +653,7 @@ module Criteria =
                                  | Error e -> Some e
                                  | Ok _ -> None))
                         with
-                        | Some reason -> unevaluated c value ("on the baseline, " + reason)
+                        | Some reason -> unevaluated c quantity ("on the baseline, " + reason)
                         | None ->
                             let moved =
                                 others
@@ -641,14 +664,14 @@ module Criteria =
                                 |> List.max
 
                             let m = maxMove - moved
-                            judged c value m (m >= 0.0)
+                            judged c quantity m (m >= 0.0)
                 | Concordance(_, target, tolerance), Scalar v ->
                     let m = tolerance - abs (v - target)
-                    judged c value m (m >= 0.0)
+                    judged c quantity m (m >= 0.0)
                 | _, _ ->
                     match scalar q with
-                    | Error reason -> unevaluated c value reason
-                    | Ok _ -> unevaluated c value "this expectation cannot read this quantity"
+                    | Error reason -> unevaluated c quantity reason
+                    | Ok _ -> unevaluated c quantity "this expectation cannot read this quantity"
 
     /// The scopes a criterion reads its quantity in: an `Ordering` its listed scopes, every other
     /// expectation its own scope.

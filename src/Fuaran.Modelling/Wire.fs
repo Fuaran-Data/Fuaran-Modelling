@@ -435,6 +435,23 @@ module Wire =
                   Routine = routine }
         }
 
+    /// The quantity a row read (D56): the quantity's own name, scope and unit, each omitted where
+    /// a quantity's would be.
+    let encodeQuantityRef (q: QuantityRef) : JVal =
+        JObj([ "name", JStr q.Name ] @ optScopeKey q.Scope @ optUnitKey "unit" q.Unit)
+
+    let decodeQuantityRef (el: JVal) : Result<QuantityRef, string> =
+        res {
+            let! name = Decode.strField "name" el
+            let! scope = optScopeField el
+            let! unit = optUnitField "unit" el
+
+            return
+                { Name = name
+                  Scope = scope
+                  Unit = unit }
+        }
+
     let encodeOutputSnapshot (s: OutputSnapshot) : JVal =
         JObj [ "quantities", JArr(s.Quantities |> List.map encodeQuantity) ]
 
@@ -574,6 +591,9 @@ module Wire =
                | Some m -> [ "margin", JFloat m ]
                | None -> [])
             @ optListKey "routines" encodeRoutineCitation r.Routines
+            @ (r.Quantity
+               |> Option.map (fun q -> "quantity", encodeQuantityRef q)
+               |> Option.toList)
         )
 
     let decodeScoreRow (el: JVal) : Result<ScoreRow, string> =
@@ -589,6 +609,7 @@ module Wire =
             let! value = optField "value" decodeQuantityValue el
             let! margin = optField "margin" Decode.asFloat el
             let! routines = optListField "routines" decodeRoutineCitation el
+            let! quantity = optField "quantity" decodeQuantityRef el
 
             return
                 { CriterionId = criterionId
@@ -598,7 +619,8 @@ module Wire =
                   Verdict = verdict
                   Value = value
                   Margin = margin
-                  Routines = routines }
+                  Routines = routines
+                  Quantity = quantity }
         }
 
     let encodeScorecard (s: Scorecard) : JVal =

@@ -671,10 +671,20 @@ module Verdict =
     /// §7.10 — the registered kinds, in registry order.
     let kinds = [ "pass"; "fail"; "unevaluated" ]
 
+/// The quantity a score row read (§5.9): its address in the snapshot, `Name` and `Scope`
+/// (`None` for the whole model), and `Unit`, canonical unit text (§3.5) or `None` where it
+/// states none — the unit of the row's value and margin. Both are late members.
+type QuantityRef =
+    { Name: string
+      Scope: string option
+      Unit: string option }
+
 /// One criterion's verdict, with what it rests on (§5.9).
 ///
 /// `Source` is OPAQUE — carried, never resolved. `Value` and `Margin` are late members
-/// and are in the quantity's unit; an `unevaluated` row carries no margin.
+/// and are in the quantity's unit; an `unevaluated` row carries no margin. `Quantity`, a
+/// late member, names the quantity the row read; a row without it is joined to a snapshot
+/// only through its criteria set, never by guessing.
 type ScoreRow =
     { CriterionId: string
       Force: Force
@@ -682,7 +692,8 @@ type ScoreRow =
       Strength: Strength
       Verdict: Verdict
       Value: QuantityValue option
-      Margin: float option }
+      Margin: float option
+      Quantity: QuantityRef option }
 
 /// What a criteria set concluded about one fit's snapshot (§5.9).
 ///

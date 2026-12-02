@@ -159,6 +159,9 @@
                     "$type": "hard"
                   },
                   "margin": 0.5,
+                  "quantity": {
+                    "name": "estimate"
+                  },
                   "source": "fixture-source",
                   "strength": "typical",
                   "value": {

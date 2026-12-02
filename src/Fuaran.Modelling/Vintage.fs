@@ -1005,6 +1005,11 @@ type ScoringRefusal =
     | UnreasonedChange of hash: string
     /// A scorecard cites a set this exploration never registered.
     | UnregisteredCriteria of hash: string * registered: string list
+    /// What the routine register refuses about a set or a record (D53): a routine the record does
+    /// not hold or holds under another hash, a quantity the routine does not produce, a quantity
+    /// citing no routine once the run declares routines, and an acting criterion over an
+    /// unvalidated routine's quantity.
+    | RoutineFindings of RoutineRefusal list
 
 [<RequireQualifiedAccess>]
 module ScoringRefusal =
@@ -1025,6 +1030,7 @@ module ScoringRefusal =
                else
                    String.concat ", " registered)
             + ")"
+        | RoutineFindings refusals -> refusals |> List.map RoutineRefusal.describe |> String.concat "; "
 
 /// Output criteria on a record: registering a set, recording what a set said, and reading the
 /// scorecard history back (D46). Gates before the fold, reads after it; nothing here is stored.
@@ -1043,6 +1049,86 @@ module Scoring =
     let runStarted (e: Exploration) : bool =
         not (List.isEmpty e.Criteria) || not (List.isEmpty (Query.outcomes e))
 
+    let private acts (f: Force) =
+        match f with
+        | Hard
+        | Soft _ -> true
+        | Report -> false
+
+    /// A citation of a routine for one quantity: the routine registered under the cited hash, and
+    /// declaring the quantity as an output.
+    let private citation (e: Exploration) (r: RoutineRef) (quantity: string) : Result<RoutineEntry, RoutineRefusal> =
+        Routines.resolve r e.Routines
+        |> Result.bind (fun entry ->
+            if entry.Registration.Outputs |> List.exists (fun o -> o.Quantity = quantity) then
+                Ok entry
+            else
+                Error(QuantityNotProduced(quantity, r.Id, r.Version)))
+
+    /// What the routine register says about a set (D53): each routine a criterion names must be
+    /// registered under that hash and produce the criterion's quantity, and an acting criterion's
+    /// routine must be validated. A report criterion may read any registered routine.
+    let routineFindings (e: Exploration) (criteria: Criterion list) : RoutineRefusal list =
+        criteria
+        |> List.collect (fun c ->
+            match c.Routine with
+            | None -> []
+            | Some r ->
+                match citation e r c.Quantity with
+                | Error refusal -> [ refusal ]
+                | Ok entry ->
+                    match Routines.statusOf entry with
+                    | RoutineValidated -> []
+                    | status when acts c.Force -> [ UnvalidatedRoutineActs(c.Id, r.Id, r.Version, status) ]
+                    | _ -> [])
+
+    /// What the routine register says about an output record (D53): once the run declares
+    /// routines every quantity cites one; every cited routine is registered under that hash and
+    /// produces the quantity; and no acting row of the scorecard was judged over an unvalidated
+    /// routine's quantity.
+    let recordFindings (e: Exploration) (record: OutputRecord) : RoutineRefusal list =
+        let declares = not (List.isEmpty e.Routines.Entries)
+
+        let quantities =
+            record.Snapshot.Quantities
+            |> List.collect (fun q ->
+                match q.Routine with
+                | None when declares -> [ UnattributedQuantity(q.Name, q.Scope) ]
+                | None -> []
+                | Some r ->
+                    match citation e r q.Name with
+                    | Error refusal -> [ refusal ]
+                    | Ok _ -> [])
+
+        let rows =
+            match record.Scorecard with
+            | None -> []
+            | Some card ->
+                let criteria =
+                    registration card.CriteriaHash e
+                    |> Option.map (fun g -> g.Criteria)
+                    |> Option.defaultValue []
+
+                card.Rows
+                |> List.filter (fun row ->
+                    acts row.Force
+                    && (match row.Verdict with
+                        | Pass
+                        | Fail -> true
+                        | Unevaluated _ -> false))
+                |> List.collect (fun row ->
+                    match criteria |> List.tryFind (fun c -> c.Id = row.CriterionId) with
+                    | None -> []
+                    | Some c ->
+                        Criteria.routinesRead c record.Snapshot
+                        |> List.choose (fun r ->
+                            match Routines.status r e.Routines with
+                            | Some RoutineValidated -> None
+                            | Some status -> Some(UnvalidatedRoutineActs(c.Id, r.Id, r.Version, status))
+                            | None -> None))
+
+        (quantities @ rows) |> List.distinct
+
     let private build
         (catalogueRefusals: CriterionRefusal list)
         (e: Exploration)
@@ -1051,9 +1137,10 @@ module Scoring =
         (registeredBy: string)
         (registeredAt: string)
         : Result<ExplorationOp, ScoringRefusal> =
-        match Criteria.validate criteria @ catalogueRefusals with
-        | _ :: _ as refusals -> Error(InvalidCriteria refusals)
-        | [] ->
+        match Criteria.validate criteria @ catalogueRefusals, routineFindings e criteria with
+        | (_ :: _ as refusals), _ -> Error(InvalidCriteria refusals)
+        | [], (_ :: _ as findings) -> Error(RoutineFindings findings)
+        | [], [] ->
             let hash = Criteria.hash criteria
 
             if runStarted e && reason.Trim() = "" then
@@ -1091,17 +1178,43 @@ module Scoring =
         : Result<ExplorationOp, ScoringRefusal> =
         build (Criteria.checkAgainst catalogue criteria) e criteria reason registeredBy registeredAt
 
-    /// Build the op recording an output record on a state, refusing a scorecard whose set this
-    /// exploration never registered. Whether the state carries the fit the key names is the
-    /// fold's to check, and it does.
-    let score (e: Exploration) (state: StateId) (record: OutputRecord) : Result<ExplorationOp, ScoringRefusal> =
+    let private checkRecord (e: Exploration) (record: OutputRecord) : Result<unit, ScoringRefusal> =
         match record.Scorecard with
         | Some card when (registration card.CriteriaHash e).IsNone ->
             Error(UnregisteredCriteria(card.CriteriaHash, e.Criteria |> List.map (fun r -> r.Hash)))
-        | _ -> Ok(Score { StateId = state; Record = record })
+        | _ ->
+            match recordFindings e record with
+            | [] -> Ok()
+            | findings -> Error(RoutineFindings findings)
 
-    /// Read a snapshot, judge it by the CURRENT registration, and build the op. With no set
-    /// registered the record carries the snapshot and no scorecard.
+    /// Build the op recording an output record on a state, refusing a scorecard whose set this
+    /// exploration never registered, and what the routine register refuses (`recordFindings`).
+    /// Whether the state carries the fit the key names is the fold's to check, and it does.
+    let score (e: Exploration) (state: StateId) (record: OutputRecord) : Result<ExplorationOp, ScoringRefusal> =
+        checkRecord e { record with Rescored = None }
+        |> Result.map (fun () ->
+            Score
+                { StateId = state
+                  Record = { record with Rescored = None } })
+
+    /// Build the op re-scoring a fit already scored (D53), with the reason, under the same checks
+    /// as `score`. The record it follows stays in the record, naming the routines it was judged
+    /// through; the fold refuses a re-score of a fit no record scores yet, and one with no reason.
+    let rescore
+        (e: Exploration)
+        (state: StateId)
+        (record: OutputRecord)
+        (reason: string)
+        : Result<ExplorationOp, ScoringRefusal> =
+        let record = { record with Rescored = Some reason }
+
+        checkRecord e record
+        |> Result.map (fun () -> Rescore { StateId = state; Record = record })
+
+    /// Read a snapshot, judge it by the CURRENT registration under the routine register's
+    /// standing (D53), and build the op. With no set registered the record carries the snapshot
+    /// and no scorecard. Each row cites the routines behind what it read, with their status, and
+    /// an acting row over an unvalidated routine's quantity is unevaluated, saying why.
     let judge
         (baselines: Baselines)
         (e: Exploration)
@@ -1117,8 +1230,10 @@ module Scoring =
               Snapshot = snapshot
               Scorecard =
                 current e
-                |> Option.map (fun r -> Criteria.evaluate baselines r.Criteria snapshot)
-              RecordedAt = recordedAt }
+                |> Option.map (fun r ->
+                    Criteria.evaluateUnder (fun x -> Routines.status x e.Routines) baselines r.Criteria snapshot)
+              RecordedAt = recordedAt
+              Rescored = None }
 
     /// The most recent output record a state carries on one vintage.
     let outputOn (datasetVersion: string) (s: SpecState) : OutputRecord option =

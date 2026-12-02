@@ -272,7 +272,7 @@ module PartyAssent =
         | Some registration, latest :: _ when not (List.isEmpty latest.Gates) ->
             let card =
                 s.Outputs
-                |> List.tryFind (fun o -> o.Key = latest.Key)
+                |> List.tryFindBack (fun o -> o.Key = latest.Key)
                 |> Option.bind (fun o -> o.Scorecard)
                 |> Option.filter (fun c -> c.CriteriaHash = registration.Hash)
 

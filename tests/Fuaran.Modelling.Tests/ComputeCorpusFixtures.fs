@@ -290,7 +290,8 @@ let corpus: DialectCorpus =
       Packs = packCases
       Invariants = []
       Outputs = []
-      Remedies = [] }
+      Remedies = []
+      Routines = [] }
 
 let rendered () : string = Conformance.renderCorpus corpus
 

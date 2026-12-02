@@ -297,7 +297,7 @@ module Selection =
             | [] ->
                 let card =
                     s.Outputs
-                    |> List.tryFind (fun r -> r.Key = o.Key)
+                    |> List.tryFindBack (fun r -> r.Key = o.Key)
                     |> Option.bind (fun r -> r.Scorecard)
 
                 let judged =

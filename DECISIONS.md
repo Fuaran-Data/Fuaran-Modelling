@@ -1658,3 +1658,112 @@ how many overrode it, and how many carried none (left out of the rate, since the
 with), with a batch answer counted once per sibling it covered, because each sibling recorded its own. It is
 evidence for widening autonomy, and only the practitioner widens it: nothing here reads the rate to change
 what a grant or a policy allows.
+
+## D53 — A post-fit routine is a registered, validated, versioned entry in the record, and every quantity it computes cites it
+
+Some quantities a criterion reads are not read off a fitted artifact; they are computed from it after the
+fit — a decomposition into contributions, a response curve, an elasticity table. A quantity is only as
+trustworthy as the computation that produced it, and a computation nobody named, versioned or checked
+cannot be audited, compared across runs or held to a standard. So such a computation is a **routine**:
+named, versioned, content-addressed, validated against reference vectors by a person, and cited by every
+quantity it produces. Nine rulings shape it.
+
+**A routine registration is a decision-record entry, not a host registry.** Its identity is the triple
+`(id, version, definitionHash)`: the hash is the dialect's content address of the routine's definition,
+and the id and version are how a person names it. The register is a fold over ops in the record
+(`Exploration.Routines`, a `RoutineBook` of entries in registration order), so it replays, persists and is
+governed exactly as every other part of the record is, and a host's own catalogue of routines is an input
+to a registration, never a substitute for one. A registration states the dialects it applies to, the
+output quantities it produces, a reason, and who registered it when.
+
+**The lifecycle is `Registered` → `Validated` → `Retired`, and every transition is an op with an actor
+and a reason.** `RegisterRoutine` starts a routine `Registered`. `RecordValidation` records a run against
+a reference-vector set — the set's hash and each vector's result — and is refused by name where it cites
+another definition hash than the record registered (`RoutineHashMismatch`). `ValidateRoutine` accepts a
+recorded run: it names the run's vector-set hash, and is refused where no run with that hash is recorded or
+any of its vectors failed. `RetireRoutine` withdraws the routine; a retired routine takes no further run,
+validation or retirement. "Superseded" is not a status but a read (`Routines.supersededBy`): a later
+version naming this one as its predecessor. `Routines.statusAt` and `Routines.validAt` answer which status a
+version had, and which version of a routine was valid, at an instant, from the transitions' own times.
+
+**Validation is a person's act, held in three places.** The op names who accepted the run, as a person, a
+policy or a peer; the fold refuses a policy or a peer by name (`ValidationNotByPerson`). An agent node
+submitting the op is refused by `Session.submit` whatever the op names, because the node's actor is the
+record's statement of who acted. And validating a routine joins the never-delegable floor (D52) as
+`ValidatingRoutine`, so no grant carries it and no op under any mandate performs it: passing the vectors is
+necessary, and a person standing behind the result is what makes it sufficient.
+
+**Only a validated routine's quantities act.** A hard or soft criterion — and so the indistinguishability
+filter and the front, which read a scorecard's acting rows — may judge a quantity only where its routine
+is `Validated`. Soft criteria are held to it as well as hard ones, because a soft criterion acts on the
+front, and a front ordered by an unvalidated computation is the silent influence this decision exists to
+prevent. An unvalidated or retired routine's quantities are still shown: the row carries the value, names
+the routine and its status, and is `Unevaluated` with the reason and no margin, while a `Report` criterion
+over the same quantity is judged as ever. `Criteria.evaluateUnder` takes the routine standing as a
+function, so the evaluation stays pure; `Scoring.judge` evaluates under the record's register.
+`Scoring.register` refuses a hard or soft criterion naming an unvalidated routine (`UnvalidatedRoutineActs`),
+and `Scoring.score` refuses a scorecard any of whose acting rows was judged over one, so a caller that
+computed a card by hand cannot record what the register forbids. These checks sit one layer out from the
+fold, as D46's do: the fold checks nothing whose answer depends on what a different line of the record
+registered, so every line replays identically.
+
+**Every snapshot quantity cites its routine, and the set's hash covers the routine a criterion reads.** A
+`Quantity` carries an optional `RoutineRef`; a `Criterion` names the routine it reads, and reads only that
+routine's quantities. Once a record registers any routine, a recorded snapshot quantity with no routine
+reference is refused (`UnattributedQuantity`); a record that registers none reads exactly as before. A
+citation must resolve to the registration under that hash and to a routine that declares the quantity
+(`QuantityNotProduced`). Because the routine is part of the criterion's canonical encoding, the set's hash
+covers it (D46's pre-registration), so swapping a routine mid-run is a change of rules that needs a reason
+and shows on every later scorecard; a criterion that names no routine encodes to the bytes it did, and a set
+of them keeps its hash.
+
+**The binding is an optional eleventh seam obligation, and the seam moves to 1.5.** The phase that asked
+for this called it a refinement of the output-projection obligation; that obligation is the eighth
+(`IOutputProjection`, D46), and changing its members would stop every dialect implementing it compiling — a
+major change on D14's only test. So the refinement is a separate interface, `IRoutineCatalogue`, on D28's
+pattern: a dialect declares its routines (each identity with a description and its output quantities, each
+one its output catalogue declares) and binds each to an implementation (`Run`). `Seam.runRoutine` checks
+the record's registration and the dialect's declaration before the run, refusing by name a routine the
+record does not register under the cited hash, a retired routine, a routine the dialect does not bind
+(`NotBound`) or binds under another hash (`BindingHashMismatch`), and a run that reports a quantity the
+routine does not declare; it stamps every quantity the run reports with the routine. A dialect that does not
+implement the interface declares no routine and keeps compiling and conforming, which makes the change a
+minor one: 1.4 → 1.5. The conformance corpus gains a `routines` family whose vectors cover a registered
+run, a binding hash mismatch, an unvalidated routine feeding a hard criterion (refused), a validated one
+(admitted), retirement, and a derivation reproduced and refused; the reference dialect binds one trivial
+routine, an additive decomposition of its estimates into each term's share, in two versions.
+
+**A new version names its predecessor, and its derivation is checked, not trusted.** A registration may
+carry a derivation: the predecessor's identity and the edit that produced the new version, as an opaque
+payload the dialect supplies (for a dialect whose routines are pipelines, the pipeline edit). The definition
+hash stays the identity, and the derivation is the explanation. The fold refuses a predecessor that is not
+registered, or is another routine, or is the same version. `Seam.registerRoutine` asks the dialect to apply
+the derivation to the predecessor (`ApplyDerivation`) and refuses a derivation whose result is not the new
+version's hash (`DerivationDisagrees`). The validation record carries the registration's derivation beside
+the new vectors' results, so the person validating a version sees what changed beside how it tested.
+
+**Re-validation on change, and a re-score is an explicit op.** A new version starts `Registered`, whatever
+its predecessor's standing. Scorecards judged through a retired or superseded version keep their bytes and
+keep naming the version they were judged by. Recomputing one is `Rescore`: an output record for a fit
+already scored, carrying the reason for the re-score (`OutputRecord.Rescored`), appended beside the record it
+follows, which stays. The fold refuses a re-score of a fit never scored (`NothingToRescore`) and one with no
+reason (`UnreasonedRescore`), and `Scoring.rescore` builds it under the same checks as a score. Every reader
+of a fit's record reads the latest one for the fit's key — `Scoring.outputOn` and the document did already,
+and the front and party assent's output tension now do — so a re-score is visible where it matters, and a
+`Score` is still refused for a fit already scored. A re-score needs the same grant act as a score.
+
+**The specification document names its routines, and refuses a routine whose hash disagrees with the
+record.** D47's document gains a `routines` member: every routine the description states
+(`ModelDescription.Routines`) and every routine a quantity on the described fit's latest record cites, each
+resolved against the register, with its status, its outputs and the vector-set hash it was validated with.
+A stated routine the record does not register is refused (`RoutineNotRecorded`), and one whose definition
+hash disagrees with the record is refused naming both hashes (`RoutineDisagrees`) — the fifth write refusal
+data#20 deferred to this decision. A document over a fit that cites no routine encodes to the bytes it did.
+
+On the wire every addition is a new key or tag omitted when it carries nothing: the five ops, a quantity's
+`routine`, a criterion's `routine`, a row's `routines`, an output record's `rescored`, the record's
+`routines` register, the document's `routines` and the new refusals. Byte pins over a stamped snapshot, a
+criterion naming a routine and the routine ops sit beside the existing pins, which do not move. Two seams
+outside this repository do not yet carry the citation and are recorded as follow-ups rather than built
+against an invented shape: the model-execution specification's output-snapshot family has no routine
+reference member, and the bridge's projection onto it (D49) carries a quantity's value and not its routine.

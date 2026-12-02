@@ -434,7 +434,8 @@ let private quantity name scope unit value : Fuaran.Modelling.Quantity =
     { Name = name
       Scope = scope
       Unit = unit |> Option.bind managerUnit
-      Value = value }
+      Value = value
+      Routine = None }
 
 /// The manager record behind `output-snapshot/snapshot` and `scorecard/scorecard`, its
 /// quantities and rows in an order the wire does not use. The record holds one time for
@@ -448,7 +449,8 @@ let private vectorRecord (key: CompositeKey) (recordedAt: string) : Fuaran.Model
           Strength = strength
           Verdict = verdict
           Value = Some value
-          Margin = margin }
+          Margin = margin
+          Routines = [] }
 
     { Key = Bridge.toManagerKey key
       Snapshot =
@@ -499,7 +501,8 @@ let private vectorRecord (key: CompositeKey) (recordedAt: string) : Fuaran.Model
                       Fuaran.Modelling.Pass
                       (Fuaran.Modelling.Scalar -0.42)
                       (Some 0.42) ] }
-      RecordedAt = recordedAt }
+      RecordedAt = recordedAt
+      Rescored = None }
 
 [<Tests>]
 let bridgeVectorTests =
@@ -539,7 +542,8 @@ let bridgeVectorTests =
                   { Key = Bridge.toManagerKey key
                     Snapshot = { Quantities = [] }
                     Scorecard = None
-                    RecordedAt = "2026-07-20T09:48:00+00:00" }
+                    RecordedAt = "2026-07-20T09:48:00+00:00"
+                    Rescored = None }
                   : Fuaran.Modelling.OutputRecord
 
               match Bridge.toWireOutputSnapshot key record with

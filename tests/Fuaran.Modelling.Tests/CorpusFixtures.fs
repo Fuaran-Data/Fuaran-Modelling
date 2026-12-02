@@ -297,6 +297,76 @@ let outputCases: OutputCase list =
         Artifact = """{"intervals":{"term-a":[0.5,0.1]}}"""
         Expect = ArtifactRefused } ]
 
+/// The routine fixtures (seam 1.5, D53): the reference dialect's additive decomposition, standing
+/// in a record as registered, validated or retired, and what running it, registering it with its
+/// derivation, or judging a hard criterion over it must produce. Snapshot bytes are written out,
+/// for the reason the output fixtures' are; a refusal is pinned by its code.
+let routineCases: RoutineCase list =
+    let v1 = ReferenceDialect.decomposition
+    let v2 = ReferenceDialect.decompositionV2
+
+    [ { Name = "routines/a-registered-routine-runs-and-stamps-its-quantities"
+        Routine = v1
+        Standing = RoutineRegistered
+        Act = RunRoutine """{"estimates":{"term-a":3,"term-b":1}}"""
+        Expect =
+          RoutineBytes
+              """{"quantities":[{"name":"share","routine":{"definitionHash":"sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0","id":"additive-decomposition","version":"1"},"scope":"term-a","value":{"$type":"scalar","value":0.75}},{"name":"share","routine":{"definitionHash":"sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0","id":"additive-decomposition","version":"1"},"scope":"term-b","value":{"$type":"scalar","value":0.25}}]}""" }
+      { Name = "routines/a-hash-the-binding-does-not-state-is-refused"
+        Routine =
+          { v1 with
+              DefinitionHash = "sha256:" + String.replicate 64 "0" }
+        Standing = RoutineRegistered
+        Act = RunRoutine """{"estimates":{"term-a":3,"term-b":1}}"""
+        Expect = RoutineRefusedAs "bindingHashMismatch" }
+      { Name = "routines/an-artifact-with-nothing-to-divide-is-refused"
+        Routine = v1
+        Standing = RoutineRegistered
+        Act = RunRoutine """{"estimates":{"term-a":1,"term-b":-1}}"""
+        Expect = RoutineRefusedAs "routineFailed" }
+      { Name = "routines/an-unvalidated-routine-may-not-feed-a-hard-criterion"
+        Routine = v1
+        Standing = RoutineRegistered
+        Act = HardCriterion
+        Expect = RoutineRefusedAs "unvalidatedRoutineActs" }
+      { Name = "routines/a-validated-routine-may-feed-a-hard-criterion"
+        Routine = v1
+        Standing = RoutineValidated
+        Act = HardCriterion
+        Expect = RoutineAdmitted }
+      { Name = "routines/a-retired-routine-does-not-run"
+        Routine = v1
+        Standing = RoutineRetired
+        Act = RunRoutine """{"estimates":{"term-a":3,"term-b":1}}"""
+        Expect = RoutineRefusedAs "routineRetired" }
+      { Name = "routines/a-retired-routine-may-not-feed-a-hard-criterion"
+        Routine = v1
+        Standing = RoutineRetired
+        Act = HardCriterion
+        Expect = RoutineRefusedAs "unvalidatedRoutineActs" }
+      { Name = "routines/a-derivation-that-reproduces-the-new-version-registers"
+        Routine = v2
+        Standing = RoutineRegistered
+        Act = RegisterThrough(Some ReferenceDialect.decompositionDerivation)
+        Expect = RoutineAdmitted }
+      { Name = "routines/a-derivation-that-does-not-reproduce-the-new-version-is-refused"
+        Routine = v2
+        Standing = RoutineRegistered
+        Act =
+          RegisterThrough(
+              Some
+                  { ReferenceDialect.decompositionDerivation with
+                      Payload = """{"divide":"estimate"}""" }
+          )
+        Expect = RoutineRefusedAs "derivationDisagrees" }
+      { Name = "routines/version-two-divides-magnitudes"
+        Routine = v2
+        Standing = RoutineRegistered
+        Act = RunRoutine """{"estimates":{"term-a":-3,"term-b":1}}"""
+        Expect =
+          RoutineBytes
+              """{"quantities":[{"name":"share","routine":{"definitionHash":"sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed","id":"additive-decomposition","version":"2"},"scope":"term-a","value":{"$type":"scalar","value":0.75}},{"name":"share","routine":{"definitionHash":"sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed","id":"additive-decomposition","version":"2"},"scope":"term-b","value":{"$type":"scalar","value":0.25}}]}""" } ]
+
 /// The reference dialect's corpus, whole.
 let corpus: DialectCorpus =
     { CorpusVersion = Conformance.corpusVersion
@@ -309,7 +379,8 @@ let corpus: DialectCorpus =
       Packs = packCases
       Invariants = invariantCases
       Outputs = outputCases
-      Remedies = [] }
+      Remedies = []
+      Routines = routineCases }
 
 /// The corpus as it is stored, byte for byte.
 let rendered () : string = Conformance.renderCorpus corpus

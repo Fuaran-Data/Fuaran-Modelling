@@ -373,12 +373,49 @@ module Wire =
     let private optScopeField (el: JVal) : Result<string, string> =
         optStrField "scope" el |> Result.map (Option.defaultValue "")
 
+    // ---- routines (D53) --------------------------------------------------------
+
+    let encodeRoutineRef (r: RoutineRef) : JVal = RoutineRef.encode r
+
+    let decodeRoutineRef (el: JVal) : Result<RoutineRef, string> =
+        res {
+            let! id = Decode.strField "id" el
+            let! version = Decode.strField "version" el
+            let! hash = Decode.strField "definitionHash" el
+
+            return
+                { Id = id
+                  Version = version
+                  DefinitionHash = hash }
+        }
+
+    let private optRoutineKey (r: RoutineRef option) : (string * JVal) list =
+        match r with
+        | Some x -> [ "routine", encodeRoutineRef x ]
+        | None -> []
+
+    let private decodeRoutineStatus (el: JVal) : Result<RoutineStatus, string> =
+        Decode.asString el |> Result.bind RoutineStatus.tryParse
+
+    let encodeRoutineCitation (c: RoutineCitation) : JVal =
+        JObj
+            [ "routine", encodeRoutineRef c.Routine
+              "status", JStr(RoutineStatus.encode c.Status) ]
+
+    let decodeRoutineCitation (el: JVal) : Result<RoutineCitation, string> =
+        res {
+            let! routine = Decode.getProp "routine" el |> Result.bind decodeRoutineRef
+            let! status = Decode.getProp "status" el |> Result.bind decodeRoutineStatus
+            return { Routine = routine; Status = status }
+        }
+
     let encodeQuantity (q: Quantity) : JVal =
         JObj(
             [ "name", JStr q.Name ]
             @ optScopeKey q.Scope
             @ optUnitKey "unit" q.Unit
             @ [ "value", encodeQuantityValue q.Value ]
+            @ optRoutineKey q.Routine
         )
 
     let decodeQuantity (el: JVal) : Result<Quantity, string> =
@@ -388,12 +425,14 @@ module Wire =
             let! unit = optUnitField "unit" el
             let! valueEl = Decode.getProp "value" el
             let! value = decodeQuantityValue valueEl
+            let! routine = optField "routine" decodeRoutineRef el
 
             return
                 { Name = name
                   Scope = scope
                   Unit = unit
-                  Value = value }
+                  Value = value
+                  Routine = routine }
         }
 
     let encodeOutputSnapshot (s: OutputSnapshot) : JVal =
@@ -488,6 +527,7 @@ module Wire =
             let! source = Decode.strField "source" el
             let! strengthText = Decode.strField "strength" el
             let! strength = decodeStrength strengthText
+            let! routine = optField "routine" decodeRoutineRef el
 
             return
                 { Id = id
@@ -497,7 +537,8 @@ module Wire =
                   Expectation = expectation
                   Force = force
                   Source = SourceRef source
-                  Strength = strength }
+                  Strength = strength
+                  Routine = routine }
         }
 
     let private encodeVerdict (v: Verdict) : JVal =
@@ -532,6 +573,7 @@ module Wire =
             @ (match r.Margin with
                | Some m -> [ "margin", JFloat m ]
                | None -> [])
+            @ optListKey "routines" encodeRoutineCitation r.Routines
         )
 
     let decodeScoreRow (el: JVal) : Result<ScoreRow, string> =
@@ -546,6 +588,7 @@ module Wire =
             let! verdict = decodeVerdict verdictEl
             let! value = optField "value" decodeQuantityValue el
             let! margin = optField "margin" Decode.asFloat el
+            let! routines = optListField "routines" decodeRoutineCitation el
 
             return
                 { CriterionId = criterionId
@@ -554,7 +597,8 @@ module Wire =
                   Strength = strength
                   Verdict = verdict
                   Value = value
-                  Margin = margin }
+                  Margin = margin
+                  Routines = routines }
         }
 
     let encodeScorecard (s: Scorecard) : JVal =
@@ -577,6 +621,7 @@ module Wire =
             @ (match r.Scorecard with
                | Some s -> [ "scorecard", encodeScorecard s ]
                | None -> [])
+            @ optKey "rescored" r.Rescored
         )
 
     let decodeOutputRecord (el: JVal) : Result<OutputRecord, string> =
@@ -587,12 +632,14 @@ module Wire =
             let! snapshot = decodeOutputSnapshot snapshotEl
             let! scorecard = optField "scorecard" decodeScorecard el
             let! recordedAt = Decode.strField "recordedAt" el
+            let! rescored = optStrField "rescored" el
 
             return
                 { Key = key
                   Snapshot = snapshot
                   Scorecard = scorecard
-                  RecordedAt = recordedAt }
+                  RecordedAt = recordedAt
+                  Rescored = rescored }
         }
 
     let encodeCriteriaRegistration (r: CriteriaRegistration) : JVal =
@@ -1016,6 +1063,315 @@ module Wire =
                           "nestedMandate" ]
         }
 
+    let encodeRoutineRefusal (r: RoutineRefusal) : JVal =
+        let at id version =
+            [ "id", JStr id; "version", JStr version ]
+
+        let fields =
+            match r with
+            | MalformedRoutine(id, version, reason) -> at id version @ [ "reason", JStr reason ]
+            | DuplicateRoutine(id, version)
+            | UnknownRoutine(id, version)
+            | UnknownPredecessor(id, version)
+            | RoutineIsRetired(id, version)
+            | AlreadyValidated(id, version)
+            | UnreasonedTransition(id, version)
+            | NotBound(id, version) -> at id version
+            | RoutineHashMismatch(id, version, stated, recorded) ->
+                at id version @ [ "stated", JStr stated; "recorded", JStr recorded ]
+            | ForeignPredecessor(id, predecessor) -> [ "id", JStr id; "predecessor", JStr predecessor ]
+            | DerivationDisagrees(id, version, derived, stated) ->
+                at id version @ [ "derived", JStr derived; "stated", JStr stated ]
+            | ValidationNotByPerson(id, version, kind, actor) ->
+                at id version @ [ "actorKind", JStr kind; "actor", JStr actor ]
+            | NoVectorRun(id, version, hash) -> at id version @ [ "vectorSetHash", JStr hash ]
+            | VectorsFailed(id, version, failed) -> at id version @ [ "failed", JArr(failed |> List.map JStr) ]
+            | UnattributedQuantity(name, scope) -> [ "quantity", JStr name ] @ optScopeKey scope
+            | QuantityNotProduced(name, id, version) -> [ "quantity", JStr name ] @ at id version
+            | UnvalidatedRoutineActs(criterion, id, version, status) ->
+                [ "criterion", JStr criterion; "status", JStr(RoutineStatus.encode status) ]
+                @ at id version
+            | BindingHashMismatch(id, version, bound, cited) ->
+                at id version @ [ "bound", JStr bound; "cited", JStr cited ]
+            | RoutineFailed(id, version, reason) -> at id version @ [ "reason", JStr reason ]
+
+        Canonical.typed (RoutineRefusal.code r) fields
+
+    let decodeRoutineRefusal (el: JVal) : Result<RoutineRefusal, string> =
+        let str name = Decode.strField name el
+
+        res {
+            let! tag = tagOf el
+
+            match tag with
+            | "malformedRoutine" ->
+                let! id = str "id"
+                let! version = str "version"
+                let! reason = str "reason"
+                return MalformedRoutine(id, version, reason)
+            | "duplicateRoutine"
+            | "unknownRoutine"
+            | "unknownPredecessor"
+            | "routineRetired"
+            | "alreadyValidated"
+            | "unreasonedTransition"
+            | "notBound" ->
+                let! id = str "id"
+                let! version = str "version"
+
+                return
+                    (match tag with
+                     | "duplicateRoutine" -> DuplicateRoutine(id, version)
+                     | "unknownRoutine" -> UnknownRoutine(id, version)
+                     | "unknownPredecessor" -> UnknownPredecessor(id, version)
+                     | "routineRetired" -> RoutineIsRetired(id, version)
+                     | "alreadyValidated" -> AlreadyValidated(id, version)
+                     | "unreasonedTransition" -> UnreasonedTransition(id, version)
+                     | _ -> NotBound(id, version))
+            | "routineHashMismatch" ->
+                let! id = str "id"
+                let! version = str "version"
+                let! stated = str "stated"
+                let! recorded = str "recorded"
+                return RoutineHashMismatch(id, version, stated, recorded)
+            | "foreignPredecessor" ->
+                let! id = str "id"
+                let! predecessor = str "predecessor"
+                return ForeignPredecessor(id, predecessor)
+            | "derivationDisagrees" ->
+                let! id = str "id"
+                let! version = str "version"
+                let! derived = str "derived"
+                let! stated = str "stated"
+                return DerivationDisagrees(id, version, derived, stated)
+            | "validationNotByPerson" ->
+                let! id = str "id"
+                let! version = str "version"
+                let! kind = str "actorKind"
+                let! actor = str "actor"
+                return ValidationNotByPerson(id, version, kind, actor)
+            | "noVectorRun" ->
+                let! id = str "id"
+                let! version = str "version"
+                let! hash = str "vectorSetHash"
+                return NoVectorRun(id, version, hash)
+            | "vectorsFailed" ->
+                let! id = str "id"
+                let! version = str "version"
+                let! failed = listField "failed" Decode.asString el
+                return VectorsFailed(id, version, failed)
+            | "unattributedQuantity" ->
+                let! name = str "quantity"
+                let! scope = optScopeField el
+                return UnattributedQuantity(name, scope)
+            | "quantityNotProduced" ->
+                let! name = str "quantity"
+                let! id = str "id"
+                let! version = str "version"
+                return QuantityNotProduced(name, id, version)
+            | "unvalidatedRoutineActs" ->
+                let! criterion = str "criterion"
+                let! id = str "id"
+                let! version = str "version"
+                let! status = Decode.getProp "status" el |> Result.bind decodeRoutineStatus
+                return UnvalidatedRoutineActs(criterion, id, version, status)
+            | "bindingHashMismatch" ->
+                let! id = str "id"
+                let! version = str "version"
+                let! bound = str "bound"
+                let! cited = str "cited"
+                return BindingHashMismatch(id, version, bound, cited)
+            | "routineFailed" ->
+                let! id = str "id"
+                let! version = str "version"
+                let! reason = str "reason"
+                return RoutineFailed(id, version, reason)
+            | other -> return! unknownTag "routine refusal" other []
+        }
+
+    let encodeRoutineOutput (o: RoutineOutput) : JVal =
+        JObj([ "quantity", JStr o.Quantity ] @ optUnitKey "unit" o.Unit)
+
+    let decodeRoutineOutput (el: JVal) : Result<RoutineOutput, string> =
+        res {
+            let! q = Decode.strField "quantity" el
+            let! unit = optUnitField "unit" el
+            return { Quantity = q; Unit = unit }
+        }
+
+    let encodeRoutineDerivation (d: RoutineDerivation) : JVal =
+        JObj [ "predecessor", encodeRoutineRef d.Predecessor; "payload", JStr d.Payload ]
+
+    let decodeRoutineDerivation (el: JVal) : Result<RoutineDerivation, string> =
+        res {
+            let! p = Decode.getProp "predecessor" el |> Result.bind decodeRoutineRef
+            let! payload = Decode.strField "payload" el
+            return { Predecessor = p; Payload = payload }
+        }
+
+    let encodeRoutineRegistration (g: RoutineRegistration) : JVal =
+        JObj(
+            [ "routine", encodeRoutineRef g.Routine ]
+            @ optListKey "dialects" JStr g.Dialects
+            @ [ "outputs", JArr(g.Outputs |> List.map encodeRoutineOutput) ]
+            @ (match g.Derivation with
+               | Some d -> [ "derivation", encodeRoutineDerivation d ]
+               | None -> [])
+            @ [ "reason", JStr g.Reason
+                "registeredBy", JStr g.RegisteredBy
+                "registeredAt", JStr g.RegisteredAt ]
+        )
+
+    let decodeRoutineRegistration (el: JVal) : Result<RoutineRegistration, string> =
+        res {
+            let! routine = Decode.getProp "routine" el |> Result.bind decodeRoutineRef
+            let! dialects = optListField "dialects" Decode.asString el
+            let! outputs = listField "outputs" decodeRoutineOutput el
+            let! derivation = optField "derivation" decodeRoutineDerivation el
+            let! reason = Decode.strField "reason" el
+            let! by = Decode.strField "registeredBy" el
+            let! at = Decode.strField "registeredAt" el
+
+            return
+                { Routine = routine
+                  Dialects = dialects
+                  Outputs = outputs
+                  Derivation = derivation
+                  Reason = reason
+                  RegisteredBy = by
+                  RegisteredAt = at }
+        }
+
+    let private encodeVectorResult (v: VectorResult) : JVal =
+        JObj(
+            [ "vector", JStr v.Vector; "passed", JBool v.Passed ]
+            @ (if v.Detail = "" then [] else [ "detail", JStr v.Detail ])
+        )
+
+    let private decodeVectorResult (el: JVal) : Result<VectorResult, string> =
+        res {
+            let! vector = Decode.strField "vector" el
+            let! passed = Decode.getProp "passed" el |> Result.bind Decode.asBool
+            let! detail = optStrField "detail" el
+
+            return
+                { Vector = vector
+                  Passed = passed
+                  Detail = Option.defaultValue "" detail }
+        }
+
+    let encodeVectorRun (r: VectorRun) : JVal =
+        JObj
+            [ "routine", encodeRoutineRef r.Routine
+              "vectorSetHash", JStr r.VectorSetHash
+              "results", JArr(r.Results |> List.map encodeVectorResult)
+              "runBy", JStr r.RunBy
+              "runAt", JStr r.RunAt ]
+
+    let decodeVectorRun (el: JVal) : Result<VectorRun, string> =
+        res {
+            let! routine = Decode.getProp "routine" el |> Result.bind decodeRoutineRef
+            let! hash = Decode.strField "vectorSetHash" el
+            let! results = listField "results" decodeVectorResult el
+            let! by = Decode.strField "runBy" el
+            let! at = Decode.strField "runAt" el
+
+            return
+                { Routine = routine
+                  VectorSetHash = hash
+                  Results = results
+                  RunBy = by
+                  RunAt = at }
+        }
+
+    let private encodeValidation (v: ValidationRecord) : JVal =
+        JObj(
+            [ "routine", encodeRoutineRef v.Routine
+              "vectorSetHash", JStr v.VectorSetHash
+              "results", JArr(v.Results |> List.map encodeVectorResult) ]
+            @ (match v.Derivation with
+               | Some d -> [ "derivation", encodeRoutineDerivation d ]
+               | None -> [])
+            @ [ "acceptedBy", JStr v.AcceptedBy
+                "acceptedAt", JStr v.AcceptedAt
+                "reason", JStr v.Reason ]
+        )
+
+    let private decodeValidation (el: JVal) : Result<ValidationRecord, string> =
+        res {
+            let! routine = Decode.getProp "routine" el |> Result.bind decodeRoutineRef
+            let! hash = Decode.strField "vectorSetHash" el
+            let! results = listField "results" decodeVectorResult el
+            let! derivation = optField "derivation" decodeRoutineDerivation el
+            let! by = Decode.strField "acceptedBy" el
+            let! at = Decode.strField "acceptedAt" el
+            let! reason = Decode.strField "reason" el
+
+            return
+                { Routine = routine
+                  VectorSetHash = hash
+                  Results = results
+                  Derivation = derivation
+                  AcceptedBy = by
+                  AcceptedAt = at
+                  Reason = reason }
+        }
+
+    let private encodeTransition (t: RoutineTransition) : JVal =
+        JObj
+            [ "status", JStr(RoutineStatus.encode t.Status)
+              "by", JStr t.By
+              "at", JStr t.At
+              "reason", JStr t.Reason ]
+
+    let private decodeTransition (el: JVal) : Result<RoutineTransition, string> =
+        res {
+            let! status = Decode.getProp "status" el |> Result.bind decodeRoutineStatus
+            let! by = Decode.strField "by" el
+            let! at = Decode.strField "at" el
+            let! reason = Decode.strField "reason" el
+
+            return
+                { Status = status
+                  By = by
+                  At = at
+                  Reason = reason }
+        }
+
+    let encodeRoutineEntry (e: RoutineEntry) : JVal =
+        JObj(
+            [ "registration", encodeRoutineRegistration e.Registration ]
+            @ optListKey "runs" encodeVectorRun e.Runs
+            @ (match e.Validation with
+               | Some v -> [ "validation", encodeValidation v ]
+               | None -> [])
+            @ [ "transitions", JArr(e.Transitions |> List.map encodeTransition) ]
+        )
+
+    let decodeRoutineEntry (el: JVal) : Result<RoutineEntry, string> =
+        res {
+            let! registration = Decode.getProp "registration" el |> Result.bind decodeRoutineRegistration
+            let! runs = optListField "runs" decodeVectorRun el
+            let! validation = optField "validation" decodeValidation el
+            let! transitions = listField "transitions" decodeTransition el
+
+            return
+                { Registration = registration
+                  Runs = runs
+                  Validation = validation
+                  Transitions = transitions }
+        }
+
+    let encodeRoutineActor (a: RoutineActor) : JVal =
+        JObj [ "kind", JStr(RoutineActor.kind a); "id", JStr(RoutineActor.id a) ]
+
+    let decodeRoutineActor (el: JVal) : Result<RoutineActor, string> =
+        res {
+            let! kind = Decode.strField "kind" el
+            let! id = Decode.strField "id" el
+            return! RoutineActor.tryParse kind id
+        }
+
     let encodeRejection (r: Rejection) : JVal =
         match r with
         | NotSeeded -> Canonical.typed "notSeeded" []
@@ -1056,6 +1412,11 @@ module Wire =
         | CardAlreadyAnswered id -> Canonical.typed "cardAlreadyAnswered" [ "cardId", JStr id ]
         | UnknownOption(id, option) -> Canonical.typed "unknownOption" [ "cardId", JStr id; "option", JStr option ]
         | UnreasonedAnswer id -> Canonical.typed "unreasonedAnswer" [ "cardId", JStr id ]
+        | RoutineRefused refusal -> Canonical.typed "routineRefused" [ "refusal", encodeRoutineRefusal refusal ]
+        | NothingToRescore(id, key) ->
+            Canonical.typed "nothingToRescore" [ "stateId", JStr id; "key", encodeCompositeKey key ]
+        | UnreasonedRescore(id, key) ->
+            Canonical.typed "unreasonedRescore" [ "stateId", JStr id; "key", encodeCompositeKey key ]
 
     let decodeRejection (el: JVal) : Result<Rejection, string> =
         res {
@@ -1160,6 +1521,19 @@ module Wire =
             | "unreasonedAnswer" ->
                 let! id = Decode.strField "cardId" el
                 return UnreasonedAnswer id
+            | "routineRefused" ->
+                let! refusal = Decode.getProp "refusal" el |> Result.bind decodeRoutineRefusal
+                return RoutineRefused refusal
+            | "nothingToRescore"
+            | "unreasonedRescore" ->
+                let! id = Decode.strField "stateId" el
+                let! key = Decode.getProp "key" el |> Result.bind decodeCompositeKey
+
+                return
+                    (if tag = "nothingToRescore" then
+                         NothingToRescore(id, key)
+                     else
+                         UnreasonedRescore(id, key))
             | other ->
                 return!
                     unknownTag
@@ -1192,7 +1566,10 @@ module Wire =
                           "malformedCard"
                           "cardAlreadyAnswered"
                           "unknownOption"
-                          "unreasonedAnswer" ]
+                          "unreasonedAnswer"
+                          "routineRefused"
+                          "nothingToRescore"
+                          "unreasonedRescore" ]
         }
 
     // ---- the vintage axis ----------------------------------------------------
@@ -2350,6 +2727,8 @@ module Wire =
             @ optListKey "attributions" encodeAttribution e.Guidance.Attributions
             @ optListKey "cards" encodeCard e.Guidance.Cards
             @ optListKey "answers" encodeAnswer e.Guidance.Answers
+            // Likewise (D53): a record that registers no routine keeps its bytes.
+            @ optListKey "routines" encodeRoutineEntry e.Routines.Entries
         )
 
     let decodeExploration (el: JVal) : Result<Exploration, string> =
@@ -2377,6 +2756,7 @@ module Wire =
             let! attributions = optListField "attributions" decodeAttribution el
             let! cards = optListField "cards" decodeCard el
             let! answers = optListField "answers" decodeAnswer el
+            let! routines = optListField "routines" decodeRoutineEntry el
 
             return
                 { States = states |> List.map (fun s -> s.Id, s) |> Map.ofList
@@ -2391,7 +2771,8 @@ module Wire =
                     { Mandates = mandates
                       Attributions = attributions
                       Cards = cards
-                      Answers = answers } }
+                      Answers = answers }
+                  Routines = { Entries = routines } }
         }
 
     // ---- the op vocabulary ---------------------------------------------------
@@ -2449,6 +2830,30 @@ module Wire =
         | Mandate m -> Canonical.typed (OpKind.encode MandateKind) [ "mandate", encodeMandate m.Mandate ]
         | Card c -> Canonical.typed (OpKind.encode CardKind) [ "card", encodeCard c.Card ]
         | Answer a -> Canonical.typed (OpKind.encode AnswerKind) [ "answer", encodeAnswer a.Answer ]
+        | RegisterRoutine r ->
+            Canonical.typed
+                (OpKind.encode RegisterRoutineKind)
+                [ "registration", encodeRoutineRegistration r.Registration ]
+        | RecordValidation r -> Canonical.typed (OpKind.encode RecordValidationKind) [ "run", encodeVectorRun r.Run ]
+        | ValidateRoutine v ->
+            Canonical.typed
+                (OpKind.encode ValidateRoutineKind)
+                [ "routine", encodeRoutineRef v.Routine
+                  "vectorSetHash", JStr v.VectorSetHash
+                  "acceptedBy", encodeRoutineActor v.AcceptedBy
+                  "acceptedAt", JStr v.AcceptedAt
+                  "reason", JStr v.Reason ]
+        | RetireRoutine r ->
+            Canonical.typed
+                (OpKind.encode RetireRoutineKind)
+                [ "routine", encodeRoutineRef r.Routine
+                  "retiredBy", JStr r.RetiredBy
+                  "retiredAt", JStr r.RetiredAt
+                  "reason", JStr r.Reason ]
+        | Rescore s ->
+            Canonical.typed
+                (OpKind.encode RescoreKind)
+                [ "stateId", JStr s.StateId; "record", encodeOutputRecord s.Record ]
         // The provenance is one `under` key on the wrapped op's own object (D52). Nesting is not
         // representable on the wire, and the fold refuses it in the type.
         | Under u ->
@@ -2567,6 +2972,42 @@ module Wire =
                 let! recordEl = Decode.getProp "record" el
                 let! record = decodeOutputRecord recordEl
                 return Score { StateId = stateId; Record = record }
+            | RescoreKind ->
+                let! stateId = Decode.strField "stateId" el
+                let! record = Decode.getProp "record" el |> Result.bind decodeOutputRecord
+                return Rescore { StateId = stateId; Record = record }
+            | RegisterRoutineKind ->
+                let! registration = Decode.getProp "registration" el |> Result.bind decodeRoutineRegistration
+                return RegisterRoutine { Registration = registration }
+            | RecordValidationKind ->
+                let! run = Decode.getProp "run" el |> Result.bind decodeVectorRun
+                return RecordValidation { Run = run }
+            | ValidateRoutineKind ->
+                let! routine = Decode.getProp "routine" el |> Result.bind decodeRoutineRef
+                let! hash = Decode.strField "vectorSetHash" el
+                let! actor = Decode.getProp "acceptedBy" el |> Result.bind decodeRoutineActor
+                let! at = Decode.strField "acceptedAt" el
+                let! reason = Decode.strField "reason" el
+
+                return
+                    ValidateRoutine
+                        { Routine = routine
+                          VectorSetHash = hash
+                          AcceptedBy = actor
+                          AcceptedAt = at
+                          Reason = reason }
+            | RetireRoutineKind ->
+                let! routine = Decode.getProp "routine" el |> Result.bind decodeRoutineRef
+                let! by = Decode.strField "retiredBy" el
+                let! at = Decode.strField "retiredAt" el
+                let! reason = Decode.strField "reason" el
+
+                return
+                    RetireRoutine
+                        { Routine = routine
+                          RetiredBy = by
+                          RetiredAt = at
+                          Reason = reason }
             | ProposeKind ->
                 let! proposalEl = Decode.getProp "proposal" el
                 let! proposal = decodeProposal proposalEl

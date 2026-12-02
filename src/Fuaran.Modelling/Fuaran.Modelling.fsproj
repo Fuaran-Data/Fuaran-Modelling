@@ -11,6 +11,9 @@
     <WarningsAsErrors>FS0025;$(WarningsAsErrors)</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <!-- A snapshot quantity and a criterion each name the routine behind them (D53), so the
+         routine register comes first; it needs nothing but the substrate's units and JSON. -->
+    <Compile Include="Routines.fs" />
     <!-- Output criteria need only the substrate's units and canonical JSON, and the folded
          record carries their snapshots and scorecards, so they come first (D46). -->
     <Compile Include="Criteria.fs" />

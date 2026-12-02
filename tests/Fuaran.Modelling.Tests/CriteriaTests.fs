@@ -29,13 +29,15 @@ let private criterion (id: string) (expectation: Expectation) (force: Force) : C
       Expectation = expectation
       Force = force
       Source = SourceRef("source-of-" + id)
-      Strength = Typical }
+      Strength = Typical
+      Routine = None }
 
 let private quantity (name: string) (scope: string) (value: QuantityValue) : Quantity =
     { Name = name
       Scope = scope
       Unit = None
-      Value = value }
+      Value = value
+      Routine = None }
 
 let private snapshotOf (qs: Quantity list) : OutputSnapshot = { Quantities = qs }
 
@@ -174,7 +176,8 @@ let evaluationTests =
               let set =
                   [ criterion "z" (Sign Positive) Hard
                     { criterion "a" (Band(0.0, 1.0)) (Soft 1.0) with
-                        Strength = Weak } ]
+                        Strength = Weak
+                        Routine = None } ]
 
               let card = Criteria.evaluate Criteria.noBaselines set (reads 0.5)
               Expect.equal card (Criteria.evaluate Criteria.noBaselines (List.rev set) (reads 0.5)) "order-blind"
@@ -208,7 +211,8 @@ let declarationTests =
         [ test "a well-formed set validates, and any criterion may be hard whatever its strength (M5)" {
               let weakHard =
                   { criterion "c" (Sign Positive) Hard with
-                      Strength = Weak }
+                      Strength = Weak
+                      Routine = None }
 
               Expect.isEmpty (Criteria.validate [ weakHard ]) "no strength rule at declaration"
           }
@@ -388,7 +392,8 @@ let registrationTests =
                   { Key = compositeKey "h-a"
                     Snapshot = reads 1.0
                     Scorecard = Some(Criteria.evaluate Criteria.noBaselines hardSet (reads 1.0))
-                    RecordedAt = "t" }
+                    RecordedAt = "t"
+                    Rescored = None }
 
               match Scoring.score e "a" record with
               | Error(UnregisteredCriteria(h, [])) -> Expect.equal h (Criteria.hash hardSet) "names the hash"
@@ -417,7 +422,8 @@ let registrationTests =
                           { Key = key
                             Snapshot = reads 1.0
                             Scorecard = None
-                            RecordedAt = "t" } }
+                            RecordedAt = "t"
+                            Rescored = None } }
 
               match Reducer.apply (record (compositeKey "h-unfitted")) e with
               | Error(UnknownOutcome("a", k)) -> Expect.equal k (compositeKey "h-unfitted") "names the key"
@@ -468,7 +474,8 @@ let registrationTests =
                             { Key = compositeKey "h-a"
                               Snapshot = reads 1.0
                               Scorecard = Some(Criteria.evaluate Criteria.noBaselines hardSet (reads 1.0))
-                              RecordedAt = "t2" } } ]
+                              RecordedAt = "t2"
+                              Rescored = None } } ]
 
               let s = sessionOrFail ops
 
@@ -508,7 +515,8 @@ let codecTests =
                     { criterion "b" (Band(-1.0, 1.0)) (Soft 0.5) with
                         Scope = "part-b"
                         Unit = Some kg
-                        Strength = Firm }
+                        Strength = Firm
+                        Routine = None }
                     criterion "c" (Ordering [ "x"; "y" ]) Report
                     criterion "d" (Shape "flat") Hard
                     criterion "e" (Stability(0.3, SiblingSet)) Hard

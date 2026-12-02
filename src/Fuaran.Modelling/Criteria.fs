@@ -48,10 +48,15 @@ type QuantityValue =
 /// here exactly as the name is. The empty scope is the whole model. `Unit` is the value's
 /// unit as canonical text admits it (D39); `None` states none.
 type Quantity =
-    { Name: string
-      Scope: string
-      Unit: UnitOfMeasure option
-      Value: QuantityValue }
+    {
+        Name: string
+        Scope: string
+        Unit: UnitOfMeasure option
+        Value: QuantityValue
+        /// The routine that computed the value (D53), where one did. Omitted on the wire when
+        /// absent, so a snapshot read before routines existed keeps its bytes.
+        Routine: RoutineRef option
+    }
 
 /// What a dialect read off one fitted artifact: deterministic from the artifact and the
 /// vintage it was fitted on, and recorded beside the statistical outcome under the same
@@ -178,6 +183,11 @@ type Criterion =
         Force: Force
         Source: SourceRef
         Strength: Strength
+        /// The routine whose quantity the criterion reads (D53), where it names one. Part of the
+        /// set's hash, so the routine a run is judged through is pre-registered with the set,
+        /// and swapping it is a change of rules. Omitted when absent, so a set naming none keeps
+        /// its hash.
+        Routine: RoutineRef option
     }
 
 /// One criterion's answer.
@@ -204,6 +214,10 @@ type ScoreRow =
         /// non-negative inside, negative outside. Graded rather than binary (D46): a verdict
         /// is the sign of this number, and dominance compares it criterion by criterion.
         Margin: float option
+        /// The routines behind the quantities the row read, each with its status when the row was
+        /// judged (D53). Empty where the quantities cite none, or the card was judged without the
+        /// routine register.
+        Routines: RoutineCitation list
     }
 
 /// What a criteria set said about one output snapshot, stamped with the hash of the set
@@ -370,6 +384,9 @@ module Criteria =
                 "force", encodeForce c.Force
                 "source", JStr(SourceRef.value c.Source)
                 "strength", JStr(encodeStrength c.Strength) ]
+            @ (match c.Routine with
+               | Some r -> [ "routine", RoutineRef.encode r ]
+               | None -> [])
         )
 
     /// The set in its canonical order — by id, Ordinal — which is the order it is hashed in.
@@ -542,7 +559,8 @@ module Criteria =
           Strength = c.Strength
           Verdict = verdict
           Value = value
-          Margin = margin }
+          Margin = margin
+          Routines = [] }
 
     let private judged (c: Criterion) (value: QuantityValue option) (margin: float) (passes: bool) : ScoreRow =
         row c (if passes then Pass else Fail) value (Some margin)
@@ -632,12 +650,108 @@ module Criteria =
                     | Error reason -> unevaluated c value reason
                     | Ok _ -> unevaluated c value "this expectation cannot read this quantity"
 
+    /// The scopes a criterion reads its quantity in: an `Ordering` its listed scopes, every other
+    /// expectation its own scope.
+    let scopesRead (c: Criterion) : string list =
+        match c.Expectation with
+        | Ordering scopes -> scopes
+        | _ -> [ c.Scope ]
+
+    /// The quantities a criterion reads off a snapshot, in every scope it reads.
+    let quantitiesRead (c: Criterion) (snapshot: OutputSnapshot) : Quantity list =
+        let scopes = scopesRead c
+
+        snapshot.Quantities
+        |> List.filter (fun q -> q.Name = c.Quantity && List.contains q.Scope scopes)
+
+    /// The routines behind the quantities a criterion reads, distinct, in snapshot order.
+    let routinesRead (c: Criterion) (snapshot: OutputSnapshot) : RoutineRef list =
+        quantitiesRead c snapshot |> List.choose (fun q -> q.Routine) |> List.distinct
+
+    /// One criterion against one snapshot, under the routine register's standing (D53).
+    ///
+    /// The row cites each routine behind what it read, with its status. A criterion that names a
+    /// routine reads only that routine's quantities: a quantity another routine (or none)
+    /// computed is not compared. And a hard or soft row acts only on a VALIDATED routine's
+    /// quantities: over an unvalidated or retired one it is `Unevaluated`, saying why, with the
+    /// value shown, so it removes nothing and is no axis. A report row is judged as ever.
+    let evaluateOneUnder
+        (standing: RoutineRef -> RoutineStatus option)
+        (baselines: Baselines)
+        (snapshot: OutputSnapshot)
+        (c: Criterion)
+        : ScoreRow =
+        let judgedRow = evaluateOne baselines snapshot c
+        let read = quantitiesRead c snapshot
+        let refs = routinesRead c snapshot
+
+        let citations =
+            refs
+            |> List.choose (fun r -> standing r |> Option.map (fun s -> { Routine = r; Status = s }))
+
+        let cited = { judgedRow with Routines = citations }
+
+        let notThrough =
+            match c.Routine with
+            | Some wanted when
+                not (List.isEmpty read)
+                && read |> List.exists (fun q -> q.Routine <> Some wanted)
+                ->
+                Some(
+                    "the criterion reads '"
+                    + c.Quantity
+                    + "' through routine "
+                    + RoutineRef.label wanted
+                    + ", and the snapshot's value was computed otherwise"
+                )
+            | _ -> None
+
+        let unvalidated =
+            match c.Force with
+            | Report -> None
+            | Hard
+            | Soft _ ->
+                refs
+                |> List.tryPick (fun r ->
+                    match standing r with
+                    | Some RoutineValidated -> None
+                    | Some s ->
+                        Some(
+                            "routine "
+                            + RoutineRef.label r
+                            + " is "
+                            + RoutineStatus.encode s
+                            + ", and only a validated routine's quantities act"
+                        )
+                    | None -> Some("routine " + RoutineRef.label r + " is not registered in this record"))
+
+        match notThrough |> Option.orElse unvalidated with
+        | Some reason ->
+            { cited with
+                Verdict = Unevaluated reason
+                Margin = None }
+        | None -> cited
+
     /// A criteria set against one snapshot: a pure function of the two, and of the baselines a
     /// `Stability` row compares against. Rows are in the set's canonical order, and the card
-    /// carries the hash of the set that judged it.
+    /// carries the hash of the set that judged it. Routines play no part: a card judged this way
+    /// cites none (`evaluateUnder` judges under the routine register).
     let evaluate (baselines: Baselines) (criteria: Criterion list) (snapshot: OutputSnapshot) : Scorecard =
         { CriteriaHash = hash criteria
           Rows = canonicalOrder criteria |> List.map (evaluateOne baselines snapshot) }
+
+    /// `evaluate` under the routine register's standing (D53): each row cites the routines behind
+    /// what it read, and a hard or soft row over an unvalidated routine's quantity is unevaluated.
+    let evaluateUnder
+        (standing: RoutineRef -> RoutineStatus option)
+        (baselines: Baselines)
+        (criteria: Criterion list)
+        (snapshot: OutputSnapshot)
+        : Scorecard =
+        { CriteriaHash = hash criteria
+          Rows =
+            canonicalOrder criteria
+            |> List.map (evaluateOneUnder standing baselines snapshot) }
 
     /// The hard criteria a scorecard records as failed, by id, in row order.
     ///

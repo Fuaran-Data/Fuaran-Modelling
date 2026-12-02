@@ -85,7 +85,8 @@ let private criterion (id: string) (quantity: string) (expectation: Expectation)
       Expectation = expectation
       Force = force
       Source = SourceRef("source-of-" + id)
-      Strength = Typical }
+      Strength = Typical
+      Routine = None }
 
 let private sign = criterion "sign" "estimate" (Sign Positive) Hard
 
@@ -101,11 +102,13 @@ let private snapshotOf (estimate: float) (spread: float) : OutputSnapshot =
         [ { Name = "estimate"
             Scope = ""
             Unit = None
-            Value = Scalar estimate }
+            Value = Scalar estimate
+            Routine = None }
           { Name = "spread"
             Scope = ""
             Unit = None
-            Value = Scalar spread } ] }
+            Value = Scalar spread
+            Routine = None } ] }
 
 let private branches =
     [ "a", 0.40, 1.0, 0.5, true
@@ -856,6 +859,7 @@ let private withRemedies (remedies: RemedyDeclaration list) : IDialect<Reference
     let outputs = box r :?> IOutputProjection
     let invariants = box r :?> IInvariantComparators
     let description = box r :?> IModelDescription
+    let routines = box r :?> IRoutineCatalogue
 
     { new IDialect<ReferenceSpec> with
         member _.Identity = r.Identity
@@ -874,6 +878,12 @@ let private withRemedies (remedies: RemedyDeclaration list) : IDialect<Reference
           member _.Snapshot artifact = outputs.Snapshot artifact
       interface IModelDescription with
           member _.Describe p = description.Describe p
+      interface IRoutineCatalogue with
+          member _.Routines = routines.Routines
+          member _.Run routine artifact = routines.Run routine artifact
+
+          member _.ApplyDerivation predecessor payload =
+              routines.ApplyDerivation predecessor payload
       interface IRemedyCatalogue with
           member _.Remedies = remedies }
 

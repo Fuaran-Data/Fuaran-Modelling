@@ -145,7 +145,12 @@ module Grants =
             | Keep
             | Kill -> Some Approving
             | _ -> None
+        | ValidateRoutine _ -> Some ValidatingRoutine
         | Under u -> floorAct u.Op
+        | RegisterRoutine _
+        | RecordValidation _
+        | RetireRoutine _
+        | Rescore _
         | Seed _
         | Fork _
         | ReturnTo _
@@ -181,6 +186,7 @@ module Grants =
             | v -> Ok(PruneKind.ofVerdict v |> Option.map Prune)
         | Annotate _
         | Score _
+        | Rescore _
         | Replay _ -> Ok(Some Fit)
         | _ -> Ok None
 

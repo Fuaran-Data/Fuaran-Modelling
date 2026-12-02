@@ -271,7 +271,188 @@
       "source": "{\"response\":\"sales\",\"intercept\":false,\"terms\":[{\"name\":\"price\",\"transform\":{\"$type\":\"log\"}},{\"name\":\"promo\",\"transform\":{\"$type\":\"lag\",\"periods\":2},\"bound\":{\"lower\":0,\"upper\":1}},{\"name\":\"trend\"}]}"
     }
   ],
-  "seamVersion": "1.4",
+  "routines": [
+    {
+      "act": {
+        "$type": "run",
+        "artifact": "{\"estimates\":{\"term-a\":3,\"term-b\":1}}"
+      },
+      "expect": {
+        "$type": "snapshot",
+        "bytes": "{\"quantities\":[{\"name\":\"share\",\"routine\":{\"definitionHash\":\"sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0\",\"id\":\"additive-decomposition\",\"version\":\"1\"},\"scope\":\"term-a\",\"value\":{\"$type\":\"scalar\",\"value\":0.75}},{\"name\":\"share\",\"routine\":{\"definitionHash\":\"sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0\",\"id\":\"additive-decomposition\",\"version\":\"1\"},\"scope\":\"term-b\",\"value\":{\"$type\":\"scalar\",\"value\":0.25}}]}"
+      },
+      "name": "routines/a-registered-routine-runs-and-stamps-its-quantities",
+      "routine": {
+        "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+        "id": "additive-decomposition",
+        "version": "1"
+      },
+      "standing": "registered"
+    },
+    {
+      "act": {
+        "$type": "run",
+        "artifact": "{\"estimates\":{\"term-a\":3,\"term-b\":1}}"
+      },
+      "expect": {
+        "$type": "refused",
+        "code": "bindingHashMismatch"
+      },
+      "name": "routines/a-hash-the-binding-does-not-state-is-refused",
+      "routine": {
+        "definitionHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "id": "additive-decomposition",
+        "version": "1"
+      },
+      "standing": "registered"
+    },
+    {
+      "act": {
+        "$type": "run",
+        "artifact": "{\"estimates\":{\"term-a\":1,\"term-b\":-1}}"
+      },
+      "expect": {
+        "$type": "refused",
+        "code": "routineFailed"
+      },
+      "name": "routines/an-artifact-with-nothing-to-divide-is-refused",
+      "routine": {
+        "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+        "id": "additive-decomposition",
+        "version": "1"
+      },
+      "standing": "registered"
+    },
+    {
+      "act": {
+        "$type": "hardCriterion"
+      },
+      "expect": {
+        "$type": "refused",
+        "code": "unvalidatedRoutineActs"
+      },
+      "name": "routines/an-unvalidated-routine-may-not-feed-a-hard-criterion",
+      "routine": {
+        "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+        "id": "additive-decomposition",
+        "version": "1"
+      },
+      "standing": "registered"
+    },
+    {
+      "act": {
+        "$type": "hardCriterion"
+      },
+      "expect": {
+        "$type": "admitted"
+      },
+      "name": "routines/a-validated-routine-may-feed-a-hard-criterion",
+      "routine": {
+        "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+        "id": "additive-decomposition",
+        "version": "1"
+      },
+      "standing": "validated"
+    },
+    {
+      "act": {
+        "$type": "run",
+        "artifact": "{\"estimates\":{\"term-a\":3,\"term-b\":1}}"
+      },
+      "expect": {
+        "$type": "refused",
+        "code": "routineRetired"
+      },
+      "name": "routines/a-retired-routine-does-not-run",
+      "routine": {
+        "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+        "id": "additive-decomposition",
+        "version": "1"
+      },
+      "standing": "retired"
+    },
+    {
+      "act": {
+        "$type": "hardCriterion"
+      },
+      "expect": {
+        "$type": "refused",
+        "code": "unvalidatedRoutineActs"
+      },
+      "name": "routines/a-retired-routine-may-not-feed-a-hard-criterion",
+      "routine": {
+        "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+        "id": "additive-decomposition",
+        "version": "1"
+      },
+      "standing": "retired"
+    },
+    {
+      "act": {
+        "$type": "register",
+        "derivation": {
+          "payload": "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}",
+          "predecessor": {
+            "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+            "id": "additive-decomposition",
+            "version": "1"
+          }
+        }
+      },
+      "expect": {
+        "$type": "admitted"
+      },
+      "name": "routines/a-derivation-that-reproduces-the-new-version-registers",
+      "routine": {
+        "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+        "id": "additive-decomposition",
+        "version": "2"
+      },
+      "standing": "registered"
+    },
+    {
+      "act": {
+        "$type": "register",
+        "derivation": {
+          "payload": "{\"divide\":\"estimate\"}",
+          "predecessor": {
+            "definitionHash": "sha256:906900549c21c78891f23a47a176611591b4e2430fad5298d6246d9017cb2fc0",
+            "id": "additive-decomposition",
+            "version": "1"
+          }
+        }
+      },
+      "expect": {
+        "$type": "refused",
+        "code": "derivationDisagrees"
+      },
+      "name": "routines/a-derivation-that-does-not-reproduce-the-new-version-is-refused",
+      "routine": {
+        "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+        "id": "additive-decomposition",
+        "version": "2"
+      },
+      "standing": "registered"
+    },
+    {
+      "act": {
+        "$type": "run",
+        "artifact": "{\"estimates\":{\"term-a\":-3,\"term-b\":1}}"
+      },
+      "expect": {
+        "$type": "snapshot",
+        "bytes": "{\"quantities\":[{\"name\":\"share\",\"routine\":{\"definitionHash\":\"sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed\",\"id\":\"additive-decomposition\",\"version\":\"2\"},\"scope\":\"term-a\",\"value\":{\"$type\":\"scalar\",\"value\":0.75}},{\"name\":\"share\",\"routine\":{\"definitionHash\":\"sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed\",\"id\":\"additive-decomposition\",\"version\":\"2\"},\"scope\":\"term-b\",\"value\":{\"$type\":\"scalar\",\"value\":0.25}}]}"
+      },
+      "name": "routines/version-two-divides-magnitudes",
+      "routine": {
+        "definitionHash": "sha256:46b91b4d5d8796fd0dea4abb0f20c8af7aadf565c71fae55301cb37d43b99fed",
+        "id": "additive-decomposition",
+        "version": "2"
+      },
+      "standing": "registered"
+    }
+  ],
+  "seamVersion": "1.5",
   "validator": [
     {
       "findings": [],

@@ -131,7 +131,19 @@ type ModelDescription =
         HostFunctions: HostRequirement list
         Sources: SourceDeclaration list
         ReferenceTables: ReferenceTable list
+        /// The routines the body's outputs are computed through (D53), by identity. Each is
+        /// checked against the record's registration: one the record does not hold, or holds
+        /// under another definition hash, is refused by name.
+        Routines: RoutineRef list
     }
+
+/// A routine as the document records it (D53): its identity, its standing in the record when
+/// the document was written, what it produces, and the vector set it was validated against.
+type DocumentRoutine =
+    { Routine: RoutineRef
+      Status: RoutineStatus
+      Outputs: RoutineOutput list
+      VectorSetHash: string option }
 
 /// Where the document came from in the decision record.
 type DocumentProvenance =
@@ -155,6 +167,9 @@ type SpecificationDocument =
         ReferenceTables: AddressedTable list
         /// The registered criteria set that judged the described fit, where one did (D46).
         Criteria: CriteriaRegistration option
+        /// The routines the description names and the routines the described fit's quantities
+        /// cite, each once, in canonical order (D53). Omitted when empty.
+        Routines: DocumentRoutine list
         Provenance: DocumentProvenance
     }
 
@@ -204,6 +219,10 @@ type DocumentRefusal =
     | DuplicateEntry of member': string * key: string
     /// The dialect could not describe the body, or could not be asked.
     | DescriptionUnavailable of reason: string
+    /// A routine the description or the described fit names that the record does not register.
+    | RoutineNotRecorded of id: string * version: string
+    /// A routine whose definition hash disagrees with the one the record registered.
+    | RoutineDisagrees of id: string * version: string * stated: string * recorded: string
 
 [<RequireQualifiedAccess>]
 module DocumentRefusal =
@@ -221,6 +240,8 @@ module DocumentRefusal =
         | DocumentOverCap _ -> "documentOverCap"
         | DuplicateEntry _ -> "duplicateEntry"
         | DescriptionUnavailable _ -> "descriptionUnavailable"
+        | RoutineNotRecorded _ -> "routineNotRecorded"
+        | RoutineDisagrees _ -> "routineDisagrees"
 
     let describe (r: DocumentRefusal) : string =
         match r with
@@ -253,6 +274,17 @@ module DocumentRefusal =
         | DocumentOverCap(bytes, cap) -> sprintf "the document is %d bytes, over the cap of %d" bytes cap
         | DuplicateEntry(m, key) -> m + " carries '" + key + "' more than once"
         | DescriptionUnavailable reason -> "the dialect could not describe the body: " + reason
+        | RoutineNotRecorded(id, version) ->
+            "routine '" + id + "@" + version + "' is not registered in the decision record"
+        | RoutineDisagrees(id, version, stated, recorded) ->
+            "routine '"
+            + id
+            + "@"
+            + version
+            + "' is stated with definition hash "
+            + stated
+            + " but the record registered "
+            + recorded
 
 [<RequireQualifiedAccess>]
 module ModelDescription =
@@ -266,7 +298,8 @@ module ModelDescription =
           HostReferences = []
           HostFunctions = []
           Sources = []
-          ReferenceTables = [] }
+          ReferenceTables = []
+          Routines = [] }
 
 [<RequireQualifiedAccess>]
 module SpecificationDocument =
@@ -558,6 +591,30 @@ module SpecificationDocument =
                   ArtifactRef = artifact }
         }
 
+    let encodeDocumentRoutine (r: DocumentRoutine) : JVal =
+        JObj(
+            [ "routine", Wire.encodeRoutineRef r.Routine
+              "status", JStr(RoutineStatus.encode r.Status)
+              "outputs", JArr(r.Outputs |> List.map Wire.encodeRoutineOutput) ]
+            @ Wire.optKey "vectorSetHash" r.VectorSetHash
+        )
+
+    let decodeDocumentRoutine (el: JVal) : Result<DocumentRoutine, string> =
+        Wire.res {
+            let! routine = Wire.Decode.getProp "routine" el |> Result.bind Wire.decodeRoutineRef
+
+            let! status = Wire.Decode.strField "status" el |> Result.bind RoutineStatus.tryParse
+
+            let! outputs = Wire.listField "outputs" Wire.decodeRoutineOutput el
+            let! vectorSetHash = Wire.optStrField "vectorSetHash" el
+
+            return
+                { Routine = routine
+                  Status = status
+                  Outputs = outputs
+                  VectorSetHash = vectorSetHash }
+        }
+
     /// The document as canonical JSON. Every member that carries nothing is an absent key.
     let encode (d: SpecificationDocument) : JVal =
         JObj(
@@ -571,6 +628,7 @@ module SpecificationDocument =
             @ (match d.Criteria with
                | Some r -> [ "criteria", Wire.encodeCriteriaRegistration r ]
                | None -> [])
+            @ Wire.optListKey "routines" encodeDocumentRoutine d.Routines
             @ [ "provenance", encodeProvenance d.Provenance ]
         )
 
@@ -591,6 +649,7 @@ module SpecificationDocument =
             let! sources = Wire.optListField "sources" decodeSource el
             let! tables = Wire.optListField "referenceTables" decodeAddressedTable el
             let! criteria = Wire.optField "criteria" Wire.decodeCriteriaRegistration el
+            let! routines = Wire.optListField "routines" decodeDocumentRoutine el
             let! provenance = Wire.Decode.getProp "provenance" el |> Result.bind decodeProvenance
 
             return
@@ -601,6 +660,7 @@ module SpecificationDocument =
                   Sources = sources
                   ReferenceTables = tables
                   Criteria = criteria
+                  Routines = routines
                   Provenance = provenance }
         }
 
@@ -627,6 +687,7 @@ module SpecificationDocument =
             @ Wire.optListKey "hostFunctions" encodeHostRequirement m.HostFunctions
             @ Wire.optListKey "sources" encodeSource m.Sources
             @ Wire.optListKey "referenceTables" encodeReferenceTable m.ReferenceTables
+            @ Wire.optListKey "routines" Wire.encodeRoutineRef m.Routines
         )
 
     let decodeDescription (el: JVal) : Result<ModelDescription, string> =
@@ -638,6 +699,7 @@ module SpecificationDocument =
             let! hosts = Wire.optListField "hostFunctions" decodeHostRequirement el
             let! sources = Wire.optListField "sources" decodeSource el
             let! tables = Wire.optListField "referenceTables" decodeReferenceTable el
+            let! routines = Wire.optListField "routines" Wire.decodeRoutineRef el
 
             return
                 { FormatVersion = formatVersion
@@ -646,7 +708,8 @@ module SpecificationDocument =
                   HostReferences = references
                   HostFunctions = hosts
                   Sources = sources
-                  ReferenceTables = tables }
+                  ReferenceTables = tables
+                  Routines = routines }
         }
 
     let renderDescription (m: ModelDescription) : string =
@@ -775,6 +838,7 @@ module SpecificationDocument =
             @ duplicates "hostFunctions" (fun (h: HostRequirement) -> hostKey h.Reference) m.HostFunctions
             @ duplicates "sources" (fun (s: SourceDeclaration) -> s.Role) m.Sources
             @ duplicates "referenceTables" (fun (t: ReferenceTable) -> t.TableName) m.ReferenceTables
+            @ duplicates "routines" RoutineRef.label m.Routines
             @ (m.Sources
                |> List.collect (fun s ->
                    duplicates ("sources/" + s.Role + "/schema") (fun (c: SchemaColumn) -> c.ColumnName) s.Schema))
@@ -829,10 +893,47 @@ module SpecificationDocument =
                 @ disagree "format" req.Stamp.PayloadFormat payload.Format
                 @ fitFindings
 
-            match manifestFindings @ checkDescriptionWith limits req.Description with
+            // The routines the description names and the routines the described fit's quantities
+            // cite (D53), each checked against the record's registration.
+            let fitRoutines =
+                req.Fit
+                |> Option.bind (fun k -> state.Outputs |> List.tryFindBack (fun r -> r.Key = k))
+                |> Option.map (fun r -> r.Snapshot.Quantities |> List.choose (fun q -> q.Routine))
+                |> Option.defaultValue []
+
+            let named = (req.Description.Routines @ fitRoutines) |> List.distinct
+
+            let resolved =
+                named
+                |> List.map (fun r ->
+                    match Routines.resolve r e.Routines with
+                    | Ok entry -> Ok(r, entry)
+                    | Error(RoutineHashMismatch(id, version, stated, recorded)) ->
+                        Error(RoutineDisagrees(id, version, stated, recorded))
+                    | Error _ -> Error(RoutineNotRecorded(r.Id, r.Version)))
+
+            let routineFindings =
+                resolved
+                |> List.choose (function
+                    | Error f -> Some f
+                    | Ok _ -> None)
+
+            match manifestFindings @ checkDescriptionWith limits req.Description @ routineFindings with
             | (_ :: _) as findings -> Error findings
             | [] ->
                 let m = req.Description
+
+                let routines =
+                    resolved
+                    |> List.choose (function
+                        | Ok(r, entry) ->
+                            Some
+                                { Routine = r
+                                  Status = Routines.statusOf entry
+                                  Outputs = entry.Registration.Outputs
+                                  VectorSetHash = entry.Validation |> Option.map (fun v -> v.VectorSetHash) }
+                        | Error _ -> None)
+                    |> byKeys (fun r -> [ r.Routine.Id; r.Routine.Version ])
 
                 let criteria =
                     req.Fit
@@ -865,6 +966,7 @@ module SpecificationDocument =
                             { Included = t
                               ContentAddress = tableAddress t })
                       Criteria = criteria
+                      Routines = routines
                       Provenance =
                         { ExplorationId = req.Exploration
                           StateId = state.Id

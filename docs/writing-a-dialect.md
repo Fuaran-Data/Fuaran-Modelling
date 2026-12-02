@@ -325,6 +325,7 @@ interval or a shape label per term:
 | `estimate` | the term's name | sign, band, ordering, stability, concordance | — |
 | `estimate-interval` | the term's name | sign, band | — |
 | `shape` | the term's name | shape | `decreasing`, `flat`, `increasing` |
+| `share` | the term's name | sign, band, ordering | — (computed by a routine, below) |
 
 Keep the names neutral. They are your dialect's public vocabulary, read by everyone who writes a
 criterion against it; a domain's own vocabulary belongs in a domain's own dialect, not in a shared one.
@@ -432,6 +433,71 @@ described moves) and, per `remedies` fixture, the remedies the catalogue must na
 times. A corpus carrying remedy fixtures for a dialect that declares none fails `DIALECT-REMEDY-UNDECLARED`.
 Add the interface and raise `TargetsSeam` to 1.4.
 
+## Optional obligation — routine catalogue (seam 1.5)
+
+Some quantities are not read off an artifact; they are computed from it after the fit — a decomposition
+into contributions, a response curve, an elasticity table. Such a computation is a **routine**, and a
+quantity it produced is only as trustworthy as the routine. So a routine is named, versioned and
+content-addressed, validated against reference vectors by a person, and cited by every quantity it
+produces (D53). A dialect that computes post-fit quantities implements a fifth optional interface, which
+refines output projection without changing it:
+
+```fsharp
+type IRoutineCatalogue =
+    abstract Routines: RoutineDeclaration list
+    abstract Run: routine: RoutineRef -> artifact: string -> Result<OutputSnapshot, string>
+    abstract ApplyDerivation: predecessor: RoutineRef -> payload: string -> Result<string, string>
+```
+
+**Declaring and binding.** Each declaration is a routine's identity — an id, a version and a
+**definition hash**, which you mint over the routine's definition by your own rule — with a description
+and the output quantities it produces, each one your output catalogue declares, in its unit. `Run` is
+the binding: it executes the routine over a fitted artifact. The manager never runs a routine itself.
+`Seam.runRoutine` checks the identity against the record and against your declaration before the run
+and stamps every quantity the run reports with the routine after it, refusing by name: a routine the
+record does not register under that hash (`unknownRoutine`, `routineHashMismatch`), a retired one
+(`routineRetired`), one you do not declare (`notBound`) or declare under another hash
+(`bindingHashMismatch`), a run that could not compute (`routineFailed`), and a quantity the routine does
+not declare as an output (`quantityNotProduced`). `Seam.snapshotThrough` appends the quantities of a set
+of routines to your own snapshot.
+
+**Registering and validating.** A routine enters the decision record by an op, never by a host registry:
+`RegisterRoutine` (the identity, the dialects it applies to, its outputs and a reason; it starts
+`Registered`), `RecordValidation` (a run against a reference-vector set: the set's hash and each vector's
+result), `ValidateRoutine` (a person accepts a passing run, with a reason) and `RetireRoutine`. Every
+transition carries an actor and a reason. Validation is a person's act: a policy or a peer actor is
+refused by name, an agent node submitting it is refused, and it is on the never-delegable floor, so no
+grant or run carries it. Only a validated routine's quantities may act — feed a hard or soft criterion,
+and so the indistinguishability filter and the front; an unvalidated or retired routine's quantities are
+shown on the scorecard, marked with the routine's status, and judged by report criteria only. A
+criterion names the routine it reads, and the set's hash covers it, so swapping a routine mid-run is a
+recorded change of rules.
+
+**A new version, and its derivation.** A new version names its predecessor and may carry the edit that
+produced it as an opaque payload only your dialect can apply. `ApplyDerivation` applies it to the
+predecessor's definition and answers the definition hash that results; `Seam.registerRoutine` refuses a
+derivation whose answer is not the new version's hash (`derivationDisagrees`). The hash stays the
+identity and the derivation is the explanation. A new version starts `Registered` whatever its
+predecessor's standing, and scorecards judged by a retired or superseded version keep naming that
+version: recomputing one is an explicit `Rescore` op with a reason, never a silent recompute.
+
+**A worked shape, kept generic.** The reference dialect declares one routine, `additive-decomposition`,
+in two versions. Version 1 divides each term's estimate by the sum of the estimates, producing a `share`
+per term; version 2 divides each magnitude by the sum of magnitudes, so a negative term no longer yields
+a negative share. Each definition is a small canonical JSON document whose minted hash is the identity,
+and version 2's derivation payload is its own definition, so applying it to version 1 yields version 2's
+hash. An artifact whose estimates sum to zero is refused: no term has a share.
+
+**If your dialect predates seam 1.5**, nothing changes for it: it keeps compiling and conforming, it
+declares no routine, and its snapshots carry no routine reference, which is what they carried before. A
+record that registers no routine reads exactly as before; once one registers a routine, every snapshot
+quantity recorded must cite one. The conformance harness reads the catalogue's shape (identities
+distinct, each with a hash and a description, each producing declared quantities) and, per `routines`
+fixture, what a run, a registration or a hard criterion produces, three times. A corpus carrying routine
+fixtures for a dialect that declares none fails `DIALECT-ROUTINE-UNDECLARED`, and the
+`StrayRoutineOutput` mutant fails `DIALECT-ROUTINE-DRIFT`. Add the interface and raise `TargetsSeam` to
+1.5.
+
 ## Seam versioning
 
 ```fsharp
@@ -480,6 +546,7 @@ every refusal; the dialect restates none of them. Each obligation, read against 
 | Output projection | declined at seam 1.2 (D46), and conforming. What it would add is a catalogue of the fit's estimates and their intervals, scoped by predictor, read off Compute's fit result — a change to the dialect, not to the seam. |
 | Model description | declined at seam 1.3 (D47), and conforming. What it would add is the pipeline's sources by role, its host references as requirements and its format version — again a change to the dialect, not to the seam. |
 | Remedy catalogue | declined at seam 1.4 (D51), and conforming. A branch a hard criterion killed then stays killed. |
+| Routine catalogue | declined at seam 1.5 (D53), and conforming. Its snapshots cite no routine; a post-fit computation over Compute's fit result would be declared, bound and registered here — a change to the dialect, not to the seam. |
 
 Three things it shows that the reference dialect cannot.
 
@@ -541,5 +608,9 @@ expected is the least examined kind of evidence.
 - [ ] Output projection declared or deliberately declined — and if declared, names neutral and
       distinct, each described, shape labels declared exactly where a shape applies, the snapshot
       deterministic, and the refusal case pinned as well as the reading.
+- [ ] Post-fit routines declared or deliberately declined — and if declared, each identity distinct
+      with a definition hash minted over its definition, outputs declared in the output catalogue, the
+      binding deterministic, a derivation reproducing the new version's hash, and a refusal pinned as
+      well as a run.
 - [ ] Corpus authored, every family populated, every vocabulary term covered.
 - [ ] Harness seen to go red before it was trusted to go green.

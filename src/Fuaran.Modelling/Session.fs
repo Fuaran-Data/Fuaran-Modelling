@@ -90,6 +90,7 @@ module Session =
     let private proposalKey (id: ProposalId) : string = "proposal:" + id
     let private mandateKey (id: MandateId) : string = "mandate:" + id
     let private cardKey (id: CardId) : string = "card:" + id
+    let private routineKey (r: RoutineRef) : string = "routine:" + r.Id + "@" + r.Version
 
     /// The two-seam witness the substrate lifts over: the domain fold plus the domain
     /// codec. Everything the op-DAG does — content addressing, integrity verification,
@@ -151,6 +152,18 @@ module Session =
             | Some id -> mark (stateKey id)
             | None -> s.Cursor
         | Answer a -> mark (cardKey a.Answer.CardId)
+        // A routine registration concerns the run (D53) and hangs where a criteria registration
+        // does — unless it derives from a predecessor, which it then descends from. Every later
+        // op on a version extends that version's own line, so a replay that folds a validation
+        // has already folded the registration and the run it accepts.
+        | RegisterRoutine r ->
+            match r.Registration.Derivation with
+            | Some d -> mark (routineKey d.Predecessor)
+            | None -> s.Cursor
+        | RecordValidation r -> mark (routineKey r.Run.Routine)
+        | ValidateRoutine v -> mark (routineKey v.Routine)
+        | RetireRoutine r -> mark (routineKey r.Routine)
+        | Rescore sc -> mark (stateKey sc.StateId)
         | Under u -> anchorOf u.Op s
 
     /// Every parent a new node takes. An op under a mandate (D52) also descends from the mandate's
@@ -213,11 +226,19 @@ module Session =
         | Mandate m -> Map.add (mandateKey m.Mandate.MandateId) nodeId marks
         | Card c -> Map.add (cardKey c.Card.CardId) nodeId marks
         | Answer a -> Map.add (cardKey a.Answer.CardId) nodeId marks
+        | RegisterRoutine r -> Map.add (routineKey r.Registration.Routine) nodeId marks
+        | RecordValidation r -> Map.add (routineKey r.Run.Routine) nodeId marks
+        | ValidateRoutine v -> Map.add (routineKey v.Routine) nodeId marks
+        | RetireRoutine r -> Map.add (routineKey r.Routine) nodeId marks
+        | Rescore sc -> Map.add (stateKey sc.StateId) nodeId marks
         | Under u -> marksAfter u.Op nodeId before marks |> Map.add (mandateKey u.Mandate) nodeId
 
-    /// Append one op. The fold runs FIRST: a refused op never reaches the history, so a
-    /// stored node is by construction one that applied.
-    let submit (hashFn: HashFn) (actor: Actor) (op: ExplorationOp) (s: Session) : Result<string * Session, Rejection> =
+    let private append
+        (hashFn: HashFn)
+        (actor: Actor)
+        (op: ExplorationOp)
+        (s: Session)
+        : Result<string * Session, Rejection> =
         match Reducer.apply op s.Record with
         | Error r -> Error r
         | Ok record ->
@@ -246,6 +267,23 @@ module Session =
             // Every other fault names a parent this session minted itself, so it is a defect in
             // this module rather than something a caller can act on.
             | Error fault -> invalidOp ("Session.submit: " + DagAppendFault.toString fault)
+
+
+    /// Append one op. The fold runs FIRST: a refused op never reaches the history, so a
+    /// stored node is by construction one that applied.
+    let submit (hashFn: HashFn) (actor: Actor) (op: ExplorationOp) (s: Session) : Result<string * Session, Rejection> =
+        // Validating a routine is a person's act (D53): the op names the person, and the node's
+        // actor must be one. An agent submitting it is refused by name, whatever the op claims.
+        let rec agentValidation (o: ExplorationOp) =
+            match o, actor with
+            | ValidateRoutine v, Agent(model, _, id) ->
+                Some(ValidationNotByPerson(v.Routine.Id, v.Routine.Version, "agent", id + " (" + model + ")"))
+            | Under u, _ -> agentValidation u.Op
+            | _ -> None
+
+        match agentValidation op with
+        | Some refusal -> Error(RoutineRefused refusal)
+        | None -> append hashFn actor op s
 
     /// Append one op through the policy gate. Default-deny: an unauthorised subject never
     /// reaches the fold, so an unauthorised op leaves no trace at all.
@@ -508,6 +546,12 @@ module Session =
         | Mandate _
         | Card _
         | Answer _ -> 0
+        // A routine op reads only the routine's own line (D53); a re-score is a score.
+        | RegisterRoutine _
+        | RecordValidation _
+        | ValidateRoutine _
+        | RetireRoutine _ -> 0
+        | Rescore _ -> 1
         | Under u -> foldRank u.Op
 
     /// The deterministic global order over a whole DAG: one topological sort of ALL nodes,

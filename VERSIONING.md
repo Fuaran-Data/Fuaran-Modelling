@@ -237,6 +237,34 @@ bytes it did. The surface guard reads the change as breaking: the union cases ad
 above. The seam tag is unchanged at 1.4: nothing is asked of a dialect, whose move kinds a grant names as
 opaque strings. The execution and dialect-seam packages are unchanged.
 
+The same draft then carries registered, validated routines
+([D53](DECISIONS.md#d53--a-post-fit-routine-is-a-registered-validated-versioned-entry-in-the-record-and-every-quantity-it-computes-cites-it)),
+and it is breaking in the types and additive on the wire. Records gained fields: `Quantity.Routine`,
+`Criterion.Routine`, `ScoreRow.Routines`, `OutputRecord.Rescored`, `Exploration.Routines`,
+`ModelDescription.Routines` and `SpecificationDocument.Routines`, and in the dialect-seam package
+`DialectCorpus.Routines`, so a full-literal construction of any of them stops compiling. Closed unions gained
+cases: `ExplorationOp` five (`RegisterRoutine`, `RecordValidation`, `ValidateRoutine`, `RetireRoutine` and
+`Rescore`), `OpKind` the five matching kinds, `Rejection` three (`RoutineRefused`, `NothingToRescore` and
+`UnreasonedRescore`), `FloorAct` one (`ValidatingRoutine`), `ScoringRefusal` one (`RoutineFindings`),
+`DocumentRefusal` two (`RoutineNotRecorded` and `RoutineDisagrees`) and `ReferenceDialect`'s `Mutation` one
+(`StrayRoutineOutput`), so an exhaustive match over any of them outside this repository stops compiling until
+it is told about them. Everything else is new: `Routines.fs` with the routine types, the register and its
+refusals; `Criteria.evaluateUnder` and its readers; `Scoring.routineFindings`, `Scoring.recordFindings` and
+`Scoring.rescore`; `DocumentRoutine`; `IRoutineCatalogue`, `RoutineDeclaration` and the `Seam` functions over
+it; the routine fixture types and six conformance codes; and the codecs. Two behaviours moved:
+`Session.submit` refuses a routine validation submitted by an agent node, and the front and party assent's
+output tension read a fit's latest output record rather than its first, which differ only once a fit is
+re-scored. On the wire every addition is a new key or tag omitted when it carries nothing, so a record, a
+snapshot, a criteria set and a document that cite no routine encode to the bytes they did and a set keeps
+its hash, which the byte pins assert. The surface guard is expected to read both packages' change as
+breaking: record fields and union cases added. It rides the draft on the reasoning above. The seam tag moves
+1.4 → 1.5, a minor on D14's test: the eleventh obligation, the routine catalogue, is a separate optional
+interface (D28) refining the eighth without changing it, so every earlier dialect — the Compute dialect
+included, which declines it — keeps compiling and conforming. Both dialect corpora re-emit with the new tag;
+the reference dialect's gains a `routines` family and its catalogue a `share` quantity, and the document
+corpus gains three vectors over a record that now registers one routine. The execution package is
+unchanged.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

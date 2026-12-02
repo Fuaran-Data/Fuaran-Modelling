@@ -162,7 +162,8 @@ module Contract =
           Expectation = Sign Positive
           Force = Hard
           Source = SourceRef "fixture-source"
-          Strength = Typical }
+          Strength = Typical
+          Routine = None }
 
     let private registration: CriteriaRegistration =
         { Hash = Criteria.hash [ criterion ]
@@ -176,13 +177,47 @@ module Contract =
             [ { Name = "estimate"
                 Scope = ""
                 Unit = None
-                Value = Scalar 0.5 } ] }
+                Value = Scalar 0.5
+                Routine = None } ] }
 
     let private outputRecord: OutputRecord =
         { Key = snapshot.Key
           Snapshot = outputSnapshot
           Scorecard = Some(Criteria.evaluate Criteria.noBaselines [ criterion ] outputSnapshot)
-          RecordedAt = "2026-01-01T00:00:00Z" }
+          RecordedAt = "2026-01-01T00:00:00Z"
+          Rescored = None }
+
+    /// A routine (D53): a generic additive decomposition, producing each term's share.
+    let routineRef: RoutineRef =
+        { Id = "additive-decomposition"
+          Version = "1"
+          DefinitionHash = "sha256:" + String.replicate 64 "a" }
+
+    let private routineRegistration: RoutineRegistration =
+        { Routine = routineRef
+          Dialects = [ "reference" ]
+          Outputs = [ { Quantity = "share"; Unit = None } ]
+          Derivation = None
+          Reason = "decompose each fit into term shares"
+          RegisteredBy = "curator"
+          RegisteredAt = "2026-01-01T00:00:00Z" }
+
+    let private vectorRun: VectorRun =
+        { Routine = routineRef
+          VectorSetHash = "sha256:" + String.replicate 64 "b"
+          Results =
+            [ { Vector = "two-terms"
+                Passed = true
+                Detail = "" } ]
+          RunBy = "curator"
+          RunAt = "2026-01-01T00:00:00Z" }
+
+    let private validation: ValidateRoutineOp =
+        { Routine = routineRef
+          VectorSetHash = vectorRun.VectorSetHash
+          AcceptedBy = PersonActor "curator"
+          AcceptedAt = "2026-01-02T00:00:00Z"
+          Reason = "the vectors pass and the shares add to one" }
 
     /// A grant carrying every field (D52), for the mandate fixture.
     let private grant: MandateRecord =
@@ -286,7 +321,22 @@ module Contract =
                     Reason = "fixture answer"
                     AnsweredBy = "practitioner"
                     AnsweredAt = "2026-01-01T00:00:00Z"
-                    Batch = Some "batch-1" } } ]
+                    Batch = Some "batch-1" } }
+          RegisterRoutineKind, RegisterRoutine { Registration = routineRegistration }
+          RecordValidationKind, RecordValidation { Run = vectorRun }
+          ValidateRoutineKind, ValidateRoutine validation
+          RetireRoutineKind,
+          RetireRoutine
+              { Routine = routineRef
+                RetiredBy = "curator"
+                RetiredAt = "2026-01-03T00:00:00Z"
+                Reason = "superseded by a corrected version" }
+          RescoreKind,
+          Rescore
+              { StateId = "s2"
+                Record =
+                  { outputRecord with
+                      Rescored = Some "judged again through the corrected routine" } } ]
 
     /// The tags the coverage gate requires — every op kind, by name.
     let requiredTags: string list = OpKind.all |> List.map OpKind.encode
@@ -407,7 +457,10 @@ module Contract =
                 Snapshot =
                   { snapshot with
                       Key = forkKey
-                      ArtifactRef = "" } } ]
+                      ArtifactRef = "" } }
+          RegisterRoutine { Registration = routineRegistration }
+          RecordValidation { Run = vectorRun }
+          ValidateRoutine validation ]
         |> List.fold
             (fun e op ->
                 match Reducer.apply op e with
@@ -460,7 +513,8 @@ module Contract =
                 Vintage = ContentAddressed("sha256:" + String.replicate 64 "1", "csv")
                 DeclaredRows = None
                 DeclaredBytes = None } ]
-          ReferenceTables = [ regionMap ] }
+          ReferenceTables = [ regionMap ]
+          Routines = [] }
 
     let private request (state: StateId) (fit: CompositeKey option) (description: ModelDescription) =
         { DescribedState = state
@@ -571,6 +625,27 @@ module Contract =
               { empty with
                   Sources = [ primarySource; primarySource ] },
           Some [ "duplicateEntry" ]
+          "routines", [ "routines" ], None, request "s1" None { empty with Routines = [ routineRef ] }, None
+          "refused/routine-not-recorded",
+          [],
+          None,
+          request
+              "s1"
+              None
+              { empty with
+                  Routines = [ { routineRef with Id = "unregistered" } ] },
+          Some [ "routineNotRecorded" ]
+          "refused/routine-disagrees",
+          [],
+          None,
+          request
+              "s1"
+              None
+              { empty with
+                  Routines =
+                      [ { routineRef with
+                            DefinitionHash = "sha256:" + String.replicate 64 "c" } ] },
+          Some [ "routineDisagrees" ]
           "refused/every-finding-at-once",
           [],
           None,
@@ -593,6 +668,7 @@ module Contract =
           "sources"
           "referenceTables"
           "criteria"
+          "routines"
           "provenance" ]
 
     let documentRefusalCodes =
@@ -604,7 +680,9 @@ module Contract =
           "referenceTableOverCap"
           "referenceTableRagged"
           "documentOverCap"
-          "duplicateEntry" ]
+          "duplicateEntry"
+          "routineNotRecorded"
+          "routineDisagrees" ]
 
     let private refusalCodes (rs: DocumentRefusal list) =
         rs |> List.map DocumentRefusal.code |> List.distinct |> List.sort
@@ -969,7 +1047,34 @@ module Contract =
           "{\"bytes\":4096,\"role\":\"primary\",\"rows\":120,\"schema\":[{\"name\":\"period\",\"type\":\"date\"},{\"name\":\"value\",\"type\":\"number\",\"unit\":\"kg\"}],\"vintage\":{\"$type\":\"vintageRef\",\"vintage\":\"vintage-1\"}}"
           // An included table is addressed over its columns and rows.
           SpecificationDocument.tableAddress regionMap,
-          "sha256:59f5a4a2d020eaa36d4d1eda6b22badc76ae6d5c7cf7ea750ebbc99404c24853" ]
+          "sha256:59f5a4a2d020eaa36d4d1eda6b22badc76ae6d5c7cf7ea750ebbc99404c24853"
+          // A quantity cites the routine that computed it (D53); one citing none keeps the bytes
+          // the snapshot pins above have always had.
+          Wire.renderOutputSnapshot
+              { Quantities =
+                  [ { Name = "share"
+                      Scope = "term-a"
+                      Unit = None
+                      Value = Scalar 0.75
+                      Routine = Some routineRef } ] },
+          "{\"quantities\":[{\"name\":\"share\",\"routine\":{\"definitionHash\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"additive-decomposition\",\"version\":\"1\"},\"scope\":\"term-a\",\"value\":{\"$type\":\"scalar\",\"value\":0.75}}]}"
+          // A criterion naming a routine carries it into the set's hash.
+          Wire.renderCriteria
+              [ { criterion with
+                    Routine = Some routineRef } ],
+          "[{\"expectation\":{\"$type\":\"sign\",\"polarity\":\"positive\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c1\",\"quantity\":\"estimate\",\"routine\":{\"definitionHash\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"additive-decomposition\",\"version\":\"1\"},\"source\":\"fixture-source\",\"strength\":\"typical\"}]"
+          Wire.renderOp (RegisterRoutine { Registration = routineRegistration }),
+          "{\"$type\":\"registerRoutine\",\"registration\":{\"dialects\":[\"reference\"],\"outputs\":[{\"quantity\":\"share\"}],\"reason\":\"decompose each fit into term shares\",\"registeredAt\":\"2026-01-01T00:00:00Z\",\"registeredBy\":\"curator\",\"routine\":{\"definitionHash\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"additive-decomposition\",\"version\":\"1\"}}}"
+          Wire.renderOp (ValidateRoutine validation),
+          "{\"$type\":\"validateRoutine\",\"acceptedAt\":\"2026-01-02T00:00:00Z\",\"acceptedBy\":{\"id\":\"curator\",\"kind\":\"person\"},\"reason\":\"the vectors pass and the shares add to one\",\"routine\":{\"definitionHash\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"additive-decomposition\",\"version\":\"1\"},\"vectorSetHash\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+          Wire.renderOp (
+              Rescore
+                  { StateId = "s1"
+                    Record =
+                      { outputRecord with
+                          Rescored = Some "the routine was re-validated" } }
+          ),
+          "{\"$type\":\"rescore\",\"record\":{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"rescored\":\"the routine was re-validated\",\"scorecard\":{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]},\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}},\"stateId\":\"s1\"}" ]
 
     // ---- laws ----------------------------------------------------------------
 
@@ -2145,7 +2250,8 @@ module Contract =
                 [ { Name = "estimate"
                     Scope = ""
                     Unit = None
-                    Value = Scalar x } ] }
+                    Value = Scalar x
+                    Routine = None } ] }
 
         let unregistered =
             Scoring.score
@@ -2154,7 +2260,8 @@ module Contract =
                 { Key = key "near"
                   Snapshot = reads -1.0
                   Scorecard = Some(Criteria.evaluate Criteria.noBaselines set (reads -1.0))
-                  RecordedAt = "t" }
+                  RecordedAt = "t"
+                  Rescored = None }
 
         let unreasoned = Scoring.register e0 set "" "curator" "t"
 
@@ -2425,6 +2532,185 @@ module Contract =
                      rollbackRestores
                      diffStable)
 
+    /// Registered, validated routines (D53). Over a record with one fitted branch:
+    ///
+    ///   * a vector run citing another definition hash is refused by name;
+    ///   * validation by a policy or a peer actor is refused by name, and so is validation of a
+    ///     run with a failing vector; a person's acceptance of a passing run validates;
+    ///   * a hard criterion over an unvalidated routine is refused at registration, and a report
+    ///     criterion over it is not;
+    ///   * judged under the register, a validated routine's quantity acts and the row cites the
+    ///     routine and its status; once retired, the same quantity is shown and acts no more;
+    ///   * the as-of lookup answers which version was valid at an instant, and a set naming no
+    ///     routine keeps the hash it had before routines existed.
+    let routinesLaw () : LawResult =
+        let fold (e: Exploration) (op: ExplorationOp) =
+            match Reducer.apply op e with
+            | Ok e -> e
+            | Error r -> failwith ("the routines law's fixture does not fold: " + Rejection.describe r)
+
+        let refused (e: Exploration) (op: ExplorationOp) =
+            match Reducer.apply op e with
+            | Error(RoutineRefused r) -> Some(RoutineRefusal.code r)
+            | _ -> None
+
+        let key = { snapshot.Key with SpecHash = "h1" }
+
+        let e0 =
+            [ Seed
+                  { StateId = "s1"
+                    Label = "root"
+                    Payload = payload "{\"x\":0}" "h1" }
+              Annotate { StateId = "s1"; Snapshot = snapshot }
+              RegisterRoutine { Registration = routineRegistration } ]
+            |> List.fold fold Exploration.empty
+
+        let mismatch =
+            refused
+                e0
+                (RecordValidation
+                    { Run =
+                        { vectorRun with
+                            Routine =
+                                { routineRef with
+                                    DefinitionHash = "sha256:" + String.replicate 64 "c" } } })
+
+        let failing =
+            fold
+                e0
+                (RecordValidation
+                    { Run =
+                        { vectorRun with
+                            VectorSetHash = "sha256:" + String.replicate 64 "d"
+                            Results =
+                                [ { Vector = "two-terms"
+                                    Passed = false
+                                    Detail = "shares add to 0.9" } ] } })
+
+        let e1 = fold e0 (RecordValidation { Run = vectorRun })
+
+        let byPolicy =
+            refused
+                e1
+                (ValidateRoutine
+                    { validation with
+                        AcceptedBy = PolicyActor "auto-accept" })
+
+        let byPeer =
+            refused
+                e1
+                (ValidateRoutine
+                    { validation with
+                        AcceptedBy = PeerActor "agent" })
+
+        let failed =
+            refused
+                failing
+                (ValidateRoutine
+                    { validation with
+                        VectorSetHash = "sha256:" + String.replicate 64 "d" })
+
+        let share x =
+            { Quantities =
+                [ { Name = "share"
+                    Scope = "price"
+                    Unit = None
+                    Value = Scalar x
+                    Routine = Some routineRef } ] }
+
+        let onShare force =
+            { criterion with
+                Id = "share-positive"
+                Quantity = "share"
+                Scope = "price"
+                Force = force
+                Routine = Some routineRef }
+
+        let hardBefore = Scoring.register e1 [ onShare Hard ] "the share" "curator" "t"
+        let reportBefore = Scoring.register e1 [ onShare Report ] "the share" "curator" "t"
+
+        let e2 = fold e1 (ValidateRoutine validation)
+
+        let standing (e: Exploration) r = Routines.status r e.Routines
+
+        let row (e: Exploration) =
+            (Criteria.evaluateUnder (standing e) Criteria.noBaselines [ onShare Hard ] (share 0.4)).Rows
+            |> List.exactlyOne
+
+        let validRow = row e2
+
+        let e3 =
+            fold
+                e2
+                (RetireRoutine
+                    { Routine = routineRef
+                      RetiredBy = "curator"
+                      RetiredAt = "2026-01-03T00:00:00Z"
+                      Reason = "superseded" })
+
+        let retiredRow = row e3
+        let hardAfter = Scoring.register e2 [ onShare Hard ] "the share" "curator" "t"
+
+        let unattributed =
+            Scoring.score
+                e2
+                "s1"
+                { Key = key
+                  Snapshot = outputSnapshot
+                  Scorecard = None
+                  RecordedAt = "t"
+                  Rescored = None }
+
+        let asOf =
+            Routines.validAt "2026-01-01T12:00:00Z" routineRef.Id e3.Routines,
+            Routines.validAt "2026-01-02T12:00:00Z" routineRef.Id e3.Routines,
+            Routines.validAt "2026-01-04T00:00:00Z" routineRef.Id e3.Routines
+
+        let holds =
+            mismatch = Some "routineHashMismatch"
+            && byPolicy = Some "validationNotByPerson"
+            && byPeer = Some "validationNotByPerson"
+            && failed = Some "vectorsFailed"
+            && (match hardBefore with
+                | Error(RoutineFindings [ UnvalidatedRoutineActs("share-positive", _, _, RoutineRegistered) ]) -> true
+                | _ -> false)
+            && Result.isOk reportBefore
+            && Result.isOk hardAfter
+            && validRow.Verdict = Pass
+            && validRow.Routines = [ { Routine = routineRef
+                                       Status = RoutineValidated } ]
+            && (match retiredRow.Verdict with
+                | Unevaluated _ -> true
+                | _ -> false)
+            && retiredRow.Value = Some(Scalar 0.4)
+            && retiredRow.Routines = [ { Routine = routineRef
+                                         Status = RoutineRetired } ]
+            && (match unattributed with
+                | Error(RoutineFindings [ UnattributedQuantity("estimate", "") ]) -> true
+                | _ -> false)
+            && asOf = (None, Some routineRef, None)
+            && Criteria.hash [ criterion ] = registration.Hash
+
+        law
+            "routines"
+            holds
+            (if holds then
+                 "mismatch, non-person and failing validations refused by name; only a validated routine acts; retirement and the as-of lookup hold"
+             else
+                 sprintf
+                     "mismatch=%A policy=%A peer=%A failed=%A hardBefore=%A reportBefore=%A hardAfter=%A valid=%A retired=%A unattributed=%A asOf=%A"
+                     mismatch
+                     byPolicy
+                     byPeer
+                     failed
+                     hardBefore
+                     reportBefore
+                     hardAfter
+                     validRow
+                     retiredRow
+                     unattributed
+                     asOf)
+
     let laws (hashFn: HashFn) : LawResult list =
         [ defaultDenyLaw ()
           refusalEnumeratesLaw ()
@@ -2445,7 +2731,8 @@ module Contract =
           seriesUnitLaw ()
           outputCriteriaLaw ()
           specificationDocumentLaw ()
-          promotionLaw () ]
+          promotionLaw ()
+          routinesLaw () ]
 
     /// The laws as a single verdict.
     let certify (hashFn: HashFn) : Result<unit, string> =

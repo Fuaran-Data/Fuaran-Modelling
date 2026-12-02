@@ -90,6 +90,11 @@ type Mutation =
     /// The description-shaped defect: a document whose body calls a host function nobody is told
     /// to register reads as a model that needs nothing, and is recreatable nowhere.
     | UnrequiredHostReference
+    /// The routine binding reports a quantity the routine does not declare as an output.
+    ///
+    /// The routine-shaped defect: a quantity cited to a routine that never produced it reads as a
+    /// validated result and is nothing of the kind.
+    | StrayRoutineOutput
 
 /// The reference dialect: every seam obligation, minimally and honestly.
 [<RequireQualifiedAccess>]
@@ -650,7 +655,13 @@ module ReferenceDialect =
             Unit = None
             Admits = [ ShapeKind ]
             Shapes = [ "decreasing"; "flat"; "increasing" ]
-            Description = "the shape label the artifact reports for a term's response, scoped by the term's name" } ]
+            Description = "the shape label the artifact reports for a term's response, scoped by the term's name" }
+          { Name = "share"
+            Unit = None
+            Admits = [ SignKind; BandKind; OrderingKind ]
+            Shapes = []
+            Description =
+              "a term's share of the whole, scoped by the term's name, computed by the additive-decomposition routine" } ]
 
     /// The artifact document this dialect reads: an object with up to three members, each a
     /// map from a term's name — `estimates` to a number, `intervals` to a two-number array,
@@ -677,7 +688,8 @@ module ReferenceDialect =
                         { Name = name
                           Scope = scope
                           Unit = None
-                          Value = value }
+                          Value = value
+                          Routine = None }
 
                     let read (member': string) (f: string -> JVal -> Result<Quantity, string>) =
                         entries member' fields |> List.map (fun (term, v) -> f term v)
@@ -722,6 +734,95 @@ module ReferenceDialect =
                                     | 0 -> System.String.CompareOrdinal(a.Scope, b.Scope)
                                     | c -> c) }
 
+    // ---- routines (the optional eleventh obligation, D53) --------------------
+
+    /// The definitions of the one routine this dialect declares, in two versions: an additive
+    /// decomposition of the fitted estimates into each term's share of the whole. Version 1 divides
+    /// each estimate by their sum; version 2 divides each magnitude by the sum of magnitudes, so a
+    /// negative term no longer yields a negative share. Each definition is a small canonical JSON
+    /// document, and its definition hash is minted from it by the dialect's own rule.
+    let private shareDefinition (version: string) : string =
+        match version with
+        | "1" -> "{\"divide\":\"estimate\",\"by\":\"sum(estimate)\"}"
+        | _ -> "{\"divide\":\"abs(estimate)\",\"by\":\"sum(abs(estimate))\"}"
+
+    let private shareRoutine (version: string) : RoutineRef =
+        { Id = "additive-decomposition"
+          Version = version
+          DefinitionHash = mint (shareDefinition version) }
+
+    /// The decomposition's first version.
+    let decomposition: RoutineRef = shareRoutine "1"
+
+    /// The decomposition's second version, derived from the first.
+    let decompositionV2: RoutineRef = shareRoutine "2"
+
+    /// The derivation that produces version 2 from version 1. In this dialect the edit is the
+    /// successor's whole definition: applying it to the predecessor yields that definition, whose
+    /// hash is minted as any definition's is.
+    let decompositionDerivation: RoutineDerivation =
+        { Predecessor = decomposition
+          Payload = shareDefinition "2" }
+
+    /// The routines this dialect declares.
+    let routines: RoutineDeclaration list =
+        [ { Routine = decomposition
+            Description = "each term's estimate as a share of the sum of the estimates"
+            Outputs = [ { Quantity = "share"; Unit = None } ] }
+          { Routine = decompositionV2
+            Description = "each term's estimate magnitude as a share of the sum of the magnitudes"
+            Outputs = [ { Quantity = "share"; Unit = None } ] } ]
+
+    /// The binding: read the artifact's estimates and divide. A routine this dialect does not
+    /// declare, an artifact it cannot read, and estimates with nothing to divide by are refused.
+    let runRoutine (r: RoutineRef) (artifact: string) : Result<OutputSnapshot, string> =
+        match routines |> List.tryFind (fun x -> x.Routine = r) with
+        | None ->
+            Error(
+                "this dialect binds no routine '"
+                + RoutineRef.label r
+                + "' with that definition hash"
+            )
+        | Some declared ->
+            snapshot artifact
+            |> Result.bind (fun s ->
+                let estimates =
+                    s.Quantities
+                    |> List.choose (fun q ->
+                        match q.Name, q.Value with
+                        | "estimate", Scalar x -> Some(q.Scope, x)
+                        | _ -> None)
+
+                let measure = if declared.Routine.Version = "1" then id else abs
+                let total = estimates |> List.sumBy (snd >> measure)
+
+                if List.isEmpty estimates then
+                    Error "the artifact reports no estimate to decompose"
+                elif total = 0.0 then
+                    Error "the estimates sum to zero, so no term has a share"
+                else
+                    Ok
+                        { Quantities =
+                            estimates
+                            |> List.map (fun (term, x) ->
+                                { Name = "share"
+                                  Scope = term
+                                  Unit = None
+                                  Value = Scalar(measure x / total)
+                                  Routine = None }) })
+
+    /// Apply a derivation payload to a declared predecessor: the payload is the successor's
+    /// definition, so the answer is its hash.
+    let applyDerivation (predecessor: RoutineRef) (payload: string) : Result<string, string> =
+        if routines |> List.exists (fun x -> x.Routine = predecessor) then
+            Ok(mint payload)
+        else
+            Error(
+                "the predecessor '"
+                + RoutineRef.label predecessor
+                + "' is not a routine this dialect declares"
+            )
+
     // ---- model description (the optional ninth obligation, D47) -------------
 
     /// The version of this dialect's payload format, which every body it projects is in.
@@ -741,13 +842,14 @@ module ReferenceDialect =
 
     // ---- the dialect ---------------------------------------------------------
 
-    /// One object implementing the required interface and all three optional ones.
+    /// One object implementing the required interface and four of the optional ones.
     ///
     /// A dialect that has nothing to say across siblings, or reads no outputs, simply omits the
     /// interface — that is what "optional" means here, and `Seam.invariants` and
     /// `Seam.quantities` return an empty list for it without a type test ever being visible to
     /// its author.
     let private buildWith
+        (routineFn: RoutineRef -> string -> Result<OutputSnapshot, string>)
         (describeFn: SpecPayload -> Result<ModelDescription, string>)
         (snapshotFn: string -> Result<OutputSnapshot, string>)
         (ident: DialectIdentity)
@@ -776,10 +878,15 @@ module ReferenceDialect =
               member _.Snapshot artifact = snapshotFn artifact
 
           interface IModelDescription with
-              member _.Describe payload = describeFn payload }
+              member _.Describe payload = describeFn payload
+
+          interface IRoutineCatalogue with
+              member _.Routines = routines
+              member _.Run routine artifact = routineFn routine artifact
+              member _.ApplyDerivation predecessor payload = applyDerivation predecessor payload }
 
     let private build ident importFn projectFn mintFn packFn invariantFns =
-        buildWith describe snapshot ident importFn projectFn mintFn packFn invariantFns
+        buildWith runRoutine describe snapshot ident importFn projectFn mintFn packFn invariantFns
 
     /// The conforming reference dialect.
     let dialect: IDialect<ReferenceSpec> =
@@ -865,9 +972,10 @@ module ReferenceDialect =
                         @ [ { Name = "undeclared-quantity"
                               Scope = ""
                               Unit = None
-                              Value = Scalar 0.0 } ] })
+                              Value = Scalar 0.0
+                              Routine = None } ] })
 
-            buildWith describe stray identity import project mint applyPack invariants
+            buildWith runRoutine describe stray identity import project mint applyPack invariants
         | UnrequiredHostReference ->
             let unrequired (payload: SpecPayload) =
                 describe payload
@@ -877,4 +985,14 @@ module ReferenceDialect =
                             [ { Host = "undeclared-host"
                                 HostVersion = "1" } ] })
 
-            buildWith unrequired snapshot identity import project mint applyPack invariants
+            buildWith runRoutine unrequired snapshot identity import project mint applyPack invariants
+        | StrayRoutineOutput ->
+            // Runs the decomposition and then reports the artifact's estimates as its own too.
+            let stray (r: RoutineRef) (artifact: string) =
+                runRoutine r artifact
+                |> Result.bind (fun s ->
+                    snapshot artifact
+                    |> Result.map (fun own ->
+                        { Quantities = s.Quantities @ (own.Quantities |> List.filter (fun q -> q.Name = "estimate")) }))
+
+            buildWith stray describe snapshot identity import project mint applyPack invariants

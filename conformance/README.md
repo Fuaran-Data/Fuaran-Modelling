@@ -39,7 +39,7 @@ expectation that moved on its own.
 {
   "corpus": "dialect-conformance",
   "corpusVersion": 1,
-  "seamVersion": "1.4",
+  "seamVersion": "1.5",
   "dialect": "<dialect id>",
   "projector":  [ ... ],
   "importer":   [ ... ],
@@ -48,7 +48,8 @@ expectation that moved on its own.
   "packs":      [ ... ],
   "invariants": [ ... ],
   "outputs":    [ ... ],
-  "remedies":   [ ... ]
+  "remedies":   [ ... ],
+  "routines":   [ ... ]
 }
 ```
 
@@ -226,6 +227,35 @@ one described move with move ids distinct. Like `outputs`, the family is **optio
 directions**: a dialect that declines the obligation is reported with a passing check, and a corpus
 carrying remedy fixtures for a dialect that declares no remedies fails `DIALECT-REMEDY-UNDECLARED`.
 
+### `routines` — the routine catalogue (OPTIONAL, seam 1.5)
+
+```json
+{ "name": "a-hash-the-binding-does-not-state-is-refused",
+  "routine": { "id": "additive-decomposition", "version": "1", "definitionHash": "sha256:00..." },
+  "standing": "registered",
+  "act": { "$type": "run", "artifact": "{\"estimates\":{\"term-a\":3,\"term-b\":1}}" },
+  "expect": { "$type": "refused", "code": "bindingHashMismatch" } }
+```
+
+The eleventh obligation (`IRoutineCatalogue`, D53) refines output projection: a dialect declares its
+routines (post-fit computations over an artifact, each identified by an id, a version and a definition
+hash, each producing declared output quantities) and binds each to an implementation. Each fixture names
+a routine, where the record has it stand (`registered`, `validated` by a person, or `retired`), and one
+act:
+
+- `run` an artifact through the binding: the stamped snapshot's canonical bytes (`snapshot`, every
+  quantity citing the routine), or a refusal by its routine-refusal code (`refused`);
+- `register` the routine through the seam, with a `derivation` from its predecessor or none: `admitted`,
+  or refused (a derivation the dialect does not apply to the new version's hash is `derivationDisagrees`);
+- `hardCriterion`: register a hard criterion over the routine's first output against the record:
+  `admitted` where the routine is validated, and `unvalidatedRoutineActs` where it is not.
+
+Three acts must agree. The catalogue itself is checked with no fixture: identities distinct by id and
+version, each with a definition hash and a description, and each producing at least one quantity the
+output catalogue declares, in the declared unit. The family is **optional in both directions**, as
+`remedies` is: a dialect that declines the obligation is reported with a passing check, and a corpus
+carrying routine fixtures for a dialect that declares no routines fails `DIALECT-ROUTINE-UNDECLARED`.
+
 ### The escape: divergence declarations
 
 An invariant finding is not a veto. A `DivergenceDeclaration` — recorded as an ordinary op on the
@@ -280,6 +310,10 @@ can look up what broke without reading the harness.
 | `DIALECT-REMEDY-MOVES` | every remedy names described moves, with distinct ids |
 | `DIALECT-REMEDY-UNDECLARED` | remedy fixtures only exist for a dialect that declares remedies |
 | `DIALECT-REMEDY-DRIFT` / `-NONDETERMINISTIC` | the remedies named for a pattern are what the fixture pins, and stable |
+| `DIALECT-ROUTINE-DUPLICATE` / `-UNDESCRIBED` | declared routines have distinct identities, a definition hash and a description |
+| `DIALECT-ROUTINE-OUTPUTS` | every routine produces quantities the output catalogue declares, in the declared unit |
+| `DIALECT-ROUTINE-UNDECLARED` | routine fixtures only exist for a dialect that declares routines |
+| `DIALECT-ROUTINE-DRIFT` / `-NONDETERMINISTIC` | a run's stamped bytes, an admission or a refusal code are what the fixture pins, and stable |
 
 ## Running it
 
@@ -310,8 +344,9 @@ So the reference dialect ships **mutations** of itself — a constant hash, a ha
 own payload, an importer that drops what it cannot model, a payload tagged as someone else's, a
 projector that does not repeat, a dialect that applies undeclared packs, a projector that renders a
 blocking-invalid spec, a dialect targeting a seam this build does not implement, and a comparator
-that declares an invariant and then never finds anything, and a snapshot that reports a quantity its
-catalogue does not declare. Each breaks one obligation and must be
+that declares an invariant and then never finds anything, a snapshot that reports a quantity its
+catalogue does not declare, a description naming a host function it does not require, and a routine
+binding that reports a quantity its routine does not declare. Each breaks one obligation and must be
 caught by the code that names it:
 
 ```fsharp
@@ -372,6 +407,6 @@ Each vector writes the request against the record, under the caps as ruled or th
 must produce the pinned canonical bytes and address and read back to the document it wrote, or be
 refused with exactly the pinned refusal codes, compared as a set. The run requires a vector for every
 member family (`manifest`, `body`, `functions`, `hostFunctions`, `sources`, `referenceTables`,
-`criteria`, `provenance`) and every write refusal, and checks that the pinned caps are the caps as
+`criteria`, `routines`, `provenance`) and every write refusal, and checks that the pinned caps are the caps as
 ruled. `Contract.parseDocumentCorpus` → `Contract.runDocumentCorpus` runs it; the
 `specification-document` contract law runs the corpus this build writes.

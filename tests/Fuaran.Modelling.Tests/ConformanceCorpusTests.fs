@@ -73,6 +73,7 @@ let corpusTests =
               Expect.isNonEmpty c.Packs "pack fixtures"
               Expect.isNonEmpty c.Invariants "invariant fixtures — this dialect declares an invariant"
               Expect.isNonEmpty c.Outputs "output fixtures — this dialect reads outputs"
+              Expect.isNonEmpty c.Routines "routine fixtures — this dialect declares routines"
           }
 
           test "the invariants family is OPTIONAL, and its absence is not a failure" {
@@ -82,7 +83,8 @@ let corpusTests =
               let older =
                   { committedCorpus () with
                       Invariants = []
-                      Outputs = [] }
+                      Outputs = []
+                      Routines = [] }
 
               let results = Conformance.run ReferenceDialect.dialect older
 
@@ -112,7 +114,8 @@ let corpusTests =
               let corpusWithoutInvariants =
                   { committedCorpus () with
                       Invariants = []
-                      Outputs = [] }
+                      Outputs = []
+                      Routines = [] }
 
               match Conformance.certify declining corpusWithoutInvariants with
               | Ok() -> ()
@@ -157,6 +160,7 @@ let corpusTests =
                     "packs"
                     "projector"
                     "remedies"
+                    "routines"
                     "universal"
                     "validator" ]
                   "every family ran"
@@ -337,7 +341,8 @@ let goRedTests =
                     StaleSeam
                     SilentComparator
                     StrayQuantity
-                    UnrequiredHostReference ]
+                    UnrequiredHostReference
+                    StrayRoutineOutput ]
 
               for m in exercised do
                   let results = Conformance.run (ReferenceDialect.mutant m) (committedCorpus ())

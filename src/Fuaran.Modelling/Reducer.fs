@@ -528,6 +528,49 @@ module Reducer =
 
                             addState st recorded)
 
+        // A re-score is explicit (D53): it follows a record the fit already carries, says why, and
+        // is appended beside it, so the earlier card stays and keeps naming the routine versions
+        // it was judged through. A score of a fit already scored is still `DuplicateOutput`.
+        | Rescore s ->
+            match Map.tryFind s.StateId e.States with
+            | None -> Error(UnknownState s.StateId)
+            | Some st ->
+                let key = s.Record.Key
+
+                if not (st.Outputs |> List.exists (fun o -> o.Key = key)) then
+                    Error(NothingToRescore(s.StateId, key))
+                else
+                    match s.Record.Rescored with
+                    | Some reason when reason.Trim() <> "" ->
+                        Ok
+                            { e with
+                                States =
+                                    Map.add
+                                        st.Id
+                                        { st with
+                                            Outputs = st.Outputs @ [ s.Record ] }
+                                        e.States }
+                    | _ -> Error(UnreasonedRescore(s.StateId, key))
+
+        // The routine register (D53). Each op is the register's own transition, refused by name;
+        // none reads a branch, so each replays identically on every line that carries it.
+        | RegisterRoutine r ->
+            requireSeeded e
+            |> Result.bind (fun () -> Routines.register r.Registration e.Routines |> Result.mapError RoutineRefused)
+            |> Result.map (fun book -> { e with Routines = book })
+        | RecordValidation r ->
+            Routines.recordRun r.Run e.Routines
+            |> Result.mapError RoutineRefused
+            |> Result.map (fun book -> { e with Routines = book })
+        | ValidateRoutine v ->
+            Routines.validate v.Routine v.VectorSetHash v.AcceptedBy v.AcceptedAt v.Reason e.Routines
+            |> Result.mapError RoutineRefused
+            |> Result.map (fun book -> { e with Routines = book })
+        | RetireRoutine r ->
+            Routines.retire r.Routine r.RetiredBy r.RetiredAt r.Reason e.Routines
+            |> Result.mapError RoutineRefused
+            |> Result.map (fun book -> { e with Routines = book })
+
         // The guided-modelling record (D52). A mandate, a card and an answer are recorded by
         // their own rules; an op under a mandate is admitted against the mandate first, then
         // folds as the op it wraps, then is attributed to the mandate.

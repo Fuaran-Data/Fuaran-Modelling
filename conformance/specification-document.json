@@ -34,6 +34,77 @@
     "proposals": [],
     "resolutions": [],
     "root": "s1",
+    "routines": [
+      {
+        "registration": {
+          "dialects": [
+            "reference"
+          ],
+          "outputs": [
+            {
+              "quantity": "share"
+            }
+          ],
+          "reason": "decompose each fit into term shares",
+          "registeredAt": "2026-01-01T00:00:00Z",
+          "registeredBy": "curator",
+          "routine": {
+            "definitionHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "additive-decomposition",
+            "version": "1"
+          }
+        },
+        "runs": [
+          {
+            "results": [
+              {
+                "passed": true,
+                "vector": "two-terms"
+              }
+            ],
+            "routine": {
+              "definitionHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "id": "additive-decomposition",
+              "version": "1"
+            },
+            "runAt": "2026-01-01T00:00:00Z",
+            "runBy": "curator",
+            "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "transitions": [
+          {
+            "at": "2026-01-01T00:00:00Z",
+            "by": "curator",
+            "reason": "decompose each fit into term shares",
+            "status": "registered"
+          },
+          {
+            "at": "2026-01-02T00:00:00Z",
+            "by": "curator",
+            "reason": "the vectors pass and the shares add to one",
+            "status": "validated"
+          }
+        ],
+        "validation": {
+          "acceptedAt": "2026-01-02T00:00:00Z",
+          "acceptedBy": "curator",
+          "reason": "the vectors pass and the shares add to one",
+          "results": [
+            {
+              "passed": true,
+              "vector": "two-terms"
+            }
+          ],
+          "routine": {
+            "definitionHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "id": "additive-decomposition",
+            "version": "1"
+          },
+          "vectorSetHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
     "states": [
       {
         "curations": [],
@@ -815,6 +886,98 @@
                 "$type": "vintageRef",
                 "vintage": "vintage-1"
               }
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "covers": [
+        "routines"
+      ],
+      "expect": {
+        "$type": "document",
+        "address": "sha256:bee6a999cd22b86523ae3706cb1f7c04c7ef07d97ffd150c7ee0cc22a5009e51",
+        "bytes": "{\"body\":\"{\\\"x\\\":0}\",\"kind\":\"modelSpecification\",\"manifest\":{\"createdAt\":\"2026-01-01T00:00:00Z\",\"createdBy\":\"curator\",\"dialect\":\"reference\",\"dialectVersion\":\"1\",\"documentVersion\":\"1\",\"format\":\"json\",\"specHash\":\"h1\",\"specHashAlgorithm\":\"canonical-json-sha256-v1\"},\"provenance\":{\"explorationId\":\"x1\",\"stateId\":\"s1\"},\"routines\":[{\"outputs\":[{\"quantity\":\"share\"}],\"routine\":{\"definitionHash\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"additive-decomposition\",\"version\":\"1\"},\"status\":\"validated\",\"vectorSetHash\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]}"
+      },
+      "name": "routines",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "routines": [
+            {
+              "definitionHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "id": "additive-decomposition",
+              "version": "1"
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "routineNotRecorded"
+        ]
+      },
+      "name": "refused/routine-not-recorded",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "routines": [
+            {
+              "definitionHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "id": "unregistered",
+              "version": "1"
+            }
+          ]
+        },
+        "explorationId": "x1",
+        "stamp": {
+          "dialectId": "reference",
+          "dialectVersion": "1",
+          "payloadFormat": "json",
+          "specHashAlgorithm": "canonical-json-sha256-v1"
+        },
+        "state": "s1"
+      }
+    },
+    {
+      "expect": {
+        "$type": "refused",
+        "refusals": [
+          "routineDisagrees"
+        ]
+      },
+      "name": "refused/routine-disagrees",
+      "request": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "createdBy": "curator",
+        "description": {
+          "routines": [
+            {
+              "definitionHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "id": "additive-decomposition",
+              "version": "1"
             }
           ]
         },

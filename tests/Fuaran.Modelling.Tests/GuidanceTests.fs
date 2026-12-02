@@ -161,7 +161,17 @@ let private floorOps: (FloorAct * ExplorationOp) list =
             ResolvedBy = "a" }
       Approving, answer (answerOf "k1" "keep")
       Approving, curateOp "s1" Keep "kept"
-      Approving, curateOp "s1" Kill "killed" ]
+      Approving, curateOp "s1" Kill "killed"
+      ValidatingRoutine,
+      ValidateRoutine
+          { Routine =
+              { Id = "r"
+                Version = "1"
+                DefinitionHash = "h" }
+            VectorSetHash = "v"
+            AcceptedBy = PersonActor "a"
+            AcceptedAt = "t"
+            Reason = "r" } ]
 
 /// Every grant act that is not a floor act, as the most permissive kind declares them.
 let private everyGrantable =

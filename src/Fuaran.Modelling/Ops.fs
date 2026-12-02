@@ -146,6 +146,36 @@ type CardOp = { Card: DecisionCard }
 /// Answer a decision card (D52). Never delegable: an answer is the practitioner's.
 type AnswerOp = { Answer: CardAnswer }
 
+/// Register a routine version (D53). It concerns the run, as a criteria registration does; a
+/// version derived from a predecessor descends from the predecessor's last op.
+type RegisterRoutineOp = { Registration: RoutineRegistration }
+
+/// Record the result of running a routine against its reference-vector set (D53). Evidence a
+/// person may later accept; not a transition.
+type RecordValidationOp = { Run: VectorRun }
+
+/// Validate a routine version: a person accepts a recorded, passing vector run (D53). Never
+/// delegable, and refused from a policy or peer actor by name.
+type ValidateRoutineOp =
+    { Routine: RoutineRef
+      VectorSetHash: string
+      AcceptedBy: RoutineActor
+      AcceptedAt: string
+      Reason: string }
+
+/// Retire a routine version, with a reason (D53).
+type RetireRoutineOp =
+    { Routine: RoutineRef
+      RetiredBy: string
+      RetiredAt: string
+      Reason: string }
+
+/// Score a fit again (D53): an explicit act with a reason, appended beside the record it
+/// follows, which stays.
+type RescoreOp =
+    { StateId: StateId
+      Record: OutputRecord }
+
 /// The closed exploration op vocabulary.
 type ExplorationOp =
     | Seed of SeedOp
@@ -164,6 +194,11 @@ type ExplorationOp =
     | Mandate of MandateOp
     | Card of CardOp
     | Answer of AnswerOp
+    | RegisterRoutine of RegisterRoutineOp
+    | RecordValidation of RecordValidationOp
+    | ValidateRoutine of ValidateRoutineOp
+    | RetireRoutine of RetireRoutineOp
+    | Rescore of RescoreOp
     /// An op made under a run or a grant (D52): the provenance an op carries. Not a kind of its
     /// own — it is the op it wraps, attributed — so on the wire it is one `under` key on that
     /// op's object, and an op made under nothing encodes to the bytes it always did.
@@ -194,6 +229,11 @@ type OpKind =
     | MandateKind
     | CardKind
     | AnswerKind
+    | RegisterRoutineKind
+    | RecordValidationKind
+    | ValidateRoutineKind
+    | RetireRoutineKind
+    | RescoreKind
 
 // `Rejection` used to live here, beside the vocabulary whose refusals it enumerates. It
 // moved to `Types.fs` when a replay receipt began carrying one per branch that did not
@@ -221,7 +261,12 @@ module OpKind =
           ScoreKind
           MandateKind
           CardKind
-          AnswerKind ]
+          AnswerKind
+          RegisterRoutineKind
+          RecordValidationKind
+          ValidateRoutineKind
+          RetireRoutineKind
+          RescoreKind ]
 
     let encode (k: OpKind) : string =
         match k with
@@ -241,6 +286,11 @@ module OpKind =
         | MandateKind -> "mandate"
         | CardKind -> "card"
         | AnswerKind -> "answer"
+        | RegisterRoutineKind -> "registerRoutine"
+        | RecordValidationKind -> "recordValidation"
+        | ValidateRoutineKind -> "validateRoutine"
+        | RetireRoutineKind -> "retireRoutine"
+        | RescoreKind -> "rescore"
 
     let tryParse (s: string) : Result<OpKind, string> =
         match all |> List.tryFind (fun k -> encode k = s) with
@@ -276,6 +326,11 @@ module Op =
         | Mandate _ -> MandateKind
         | Card _ -> CardKind
         | Answer _ -> AnswerKind
+        | RegisterRoutine _ -> RegisterRoutineKind
+        | RecordValidation _ -> RecordValidationKind
+        | ValidateRoutine _ -> ValidateRoutineKind
+        | RetireRoutine _ -> RetireRoutineKind
+        | Rescore _ -> RescoreKind
         | Under u -> kind u.Op
 
     let kindName (op: ExplorationOp) : string = kind op |> OpKind.encode
@@ -289,7 +344,11 @@ module Op =
         | Register _
         | Resolve _
         | Mandate _
-        | Answer _ -> []
+        | Answer _
+        | RegisterRoutine _
+        | RecordValidation _
+        | ValidateRoutine _
+        | RetireRoutine _ -> []
         | Fork f -> [ f.From ]
         | ReturnTo r -> [ r.To ]
         | CherryPick c -> [ c.Onto ]
@@ -298,6 +357,7 @@ module Op =
         | Declare d -> [ d.StateId ]
         | Assent a -> [ a.StateId ]
         | Score s -> [ s.StateId ]
+        | Rescore s -> [ s.StateId ]
         | Replay r -> r.Receipt.Requested
         | Propose p -> [ p.Proposal.From ]
         | Card c -> Option.toList c.Card.About

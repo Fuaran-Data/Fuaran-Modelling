@@ -1085,7 +1085,8 @@ let private quantity name scope unit value : Fuaran.Modelling.Quantity =
     { Name = name
       Scope = scope
       Unit = unit |> Option.map managerUnit
-      Value = value }
+      Value = value
+      Routine = None }
 
 let private row id verdict margin : Fuaran.Modelling.ScoreRow =
     { CriterionId = id
@@ -1094,7 +1095,8 @@ let private row id verdict margin : Fuaran.Modelling.ScoreRow =
       Strength = Fuaran.Modelling.Typical
       Verdict = verdict
       Value = Some(Fuaran.Modelling.Scalar 1.25)
-      Margin = margin }
+      Margin = margin
+      Routines = [] }
 
 /// A record about `pinnedKey`'s fit, in the dialect's order rather than the wire's.
 let private outputRecord: Fuaran.Modelling.OutputRecord =
@@ -1122,7 +1124,8 @@ let private outputRecord: Fuaran.Modelling.OutputRecord =
                   { row "seasonality-shape" Fuaran.Modelling.Pass None with
                       Force = Fuaran.Modelling.Report
                       Strength = Fuaran.Modelling.Weak } ] }
-      RecordedAt = "2026-10-13T08:07:02+00:00" }
+      RecordedAt = "2026-10-13T08:07:02+00:00"
+      Rescored = None }
 
 let private snapshotOf record =
     match Bridge.toWireOutputSnapshot pinnedKey record with

@@ -35,6 +35,10 @@ open Fuaran.Modelling
 //
 //    remedies    failure pattern -> the remedies the catalogue names for it
 //                (OPTIONAL, seam 1.4 — the same visible pass)
+//    routines    a routine standing in a record -> a run through its binding,
+//                a registration with its derivation, or a hard criterion over
+//                its output: the stamped snapshot bytes, or the refusal by
+//                name (OPTIONAL, seam 1.5 — the same visible pass)
 //
 //  and one check run over the projector family's pinned payloads with no
 //  fixtures of its own: the model description (OPTIONAL, seam 1.3) — each
@@ -120,6 +124,14 @@ module Codes =
     let remedyUndeclared = "DIALECT-REMEDY-UNDECLARED"
     let remedyDrift = "DIALECT-REMEDY-DRIFT"
     let remedyNondeterministic = "DIALECT-REMEDY-NONDETERMINISTIC"
+
+    // ---- routines family (optional obligation, seam 1.5, D53) ----
+    let routineDuplicate = "DIALECT-ROUTINE-DUPLICATE"
+    let routineUndescribed = "DIALECT-ROUTINE-UNDESCRIBED"
+    let routineOutputs = "DIALECT-ROUTINE-OUTPUTS"
+    let routineUndeclared = "DIALECT-ROUTINE-UNDECLARED"
+    let routineDrift = "DIALECT-ROUTINE-DRIFT"
+    let routineNondeterministic = "DIALECT-ROUTINE-NONDETERMINISTIC"
 
 /// A projector fixture: an authoring document, and the exact bytes and hash the dialect
 /// must produce from it.
@@ -228,6 +240,32 @@ type RemedyCase =
       Expectation: ExpectationKind
       Remedies: string list }
 
+/// What a routine fixture does with its routine.
+type RoutineAct =
+    /// Run the routine over an artifact through the dialect's binding.
+    | RunRoutine of artifact: string
+    /// Register the routine through the seam, with a derivation from its predecessor or none.
+    | RegisterThrough of derivation: RoutineDerivation option
+    /// Register a hard criterion over the routine's first declared output.
+    | HardCriterion
+
+/// What a routine fixture's act must produce: the stamped snapshot as its canonical bytes, the
+/// act admitted, or a refusal by its `RoutineRefusal` code. A code is pinned where an artifact
+/// refusal's text is not, because the code is what a host acts on.
+type RoutineExpectation =
+    | RoutineBytes of bytes: string
+    | RoutineAdmitted
+    | RoutineRefusedAs of code: string
+
+/// A routine fixture: a routine, where the record has it stand (registered under the cited
+/// identity, validated by a person, or retired), an act, and what the act must produce.
+type RoutineCase =
+    { Name: string
+      Routine: RoutineRef
+      Standing: RoutineStatus
+      Act: RoutineAct
+      Expect: RoutineExpectation }
+
 /// One dialect's conformance corpus.
 type DialectCorpus =
     {
@@ -249,6 +287,9 @@ type DialectCorpus =
         /// The optional remedy-catalogue obligation's fixtures (seam 1.4). Absent in a corpus
         /// authored before it, and for a dialect that declares no remedies; both decode to empty.
         Remedies: RemedyCase list
+        /// The optional routine-catalogue obligation's fixtures (seam 1.5). Absent in a corpus
+        /// authored before it, and for a dialect that declares no routines; both decode to empty.
+        Routines: RoutineCase list
     }
 
 /// One check: which family and fixture it ran under, which obligation it checked, and
@@ -506,6 +547,51 @@ module Conformance =
                   Remedies = remedies }
         }
 
+    let private decodeRoutineCase (el: JVal) : Result<RoutineCase, string> =
+        res {
+            let! name = Decode.strField "name" el
+            let! routine = Decode.getProp "routine" el |> Result.bind Wire.decodeRoutineRef
+            let! standingText = Decode.strField "standing" el
+            let! standing = RoutineStatus.tryParse standingText
+            let! actEl = Decode.getProp "act" el
+            let! actTag = Decode.strField "$type" actEl
+
+            let! act =
+                match actTag with
+                | "run" -> Decode.strField "artifact" actEl |> Result.map RunRoutine
+                | "register" ->
+                    match actEl with
+                    | JObj fields when fields |> List.exists (fun (k, _) -> k = "derivation") ->
+                        Decode.getProp "derivation" actEl
+                        |> Result.bind Wire.decodeRoutineDerivation
+                        |> Result.map (Some >> RegisterThrough)
+                    | _ -> Ok(RegisterThrough None)
+                | "hardCriterion" -> Ok HardCriterion
+                | other -> Error("unknown routine act '" + other + "' (expected run | register | hardCriterion)")
+
+            let! expectEl = Decode.getProp "expect" el
+            let! expectTag = Decode.strField "$type" expectEl
+
+            let! expect =
+                match expectTag with
+                | "snapshot" -> Decode.strField "bytes" expectEl |> Result.map RoutineBytes
+                | "admitted" -> Ok RoutineAdmitted
+                | "refused" -> Decode.strField "code" expectEl |> Result.map RoutineRefusedAs
+                | other ->
+                    Error(
+                        "unknown routine expectation '"
+                        + other
+                        + "' (expected snapshot | admitted | refused)"
+                    )
+
+            return
+                { Name = name
+                  Routine = routine
+                  Standing = standing
+                  Act = act
+                  Expect = expect }
+        }
+
     let decodeCorpus (el: JVal) : Result<DialectCorpus, string> =
         res {
             let! marker = Decode.strField "corpus" el
@@ -525,6 +611,7 @@ module Conformance =
                 let! invariants = optListField "invariants" decodeInvariantCase el
                 let! outputs = optListField "outputs" decodeOutputCase el
                 let! remedies = optListField "remedies" decodeRemedyCase el
+                let! routines = optListField "routines" decodeRoutineCase el
 
                 return
                     { CorpusVersion = version
@@ -537,7 +624,8 @@ module Conformance =
                       Packs = packs
                       Invariants = invariants
                       Outputs = outputs
-                      Remedies = remedies }
+                      Remedies = remedies
+                      Routines = routines }
         }
 
     /// Parse a corpus document. The host reads the file; this library performs no IO, so
@@ -631,6 +719,23 @@ module Conformance =
               "expectation", JStr(ExpectationKind.encode c.Expectation)
               "remedies", JArr(c.Remedies |> List.map JStr) ]
 
+    let private encodeRoutineCase (c: RoutineCase) : JVal =
+        JObj
+            [ "name", JStr c.Name
+              "routine", Wire.encodeRoutineRef c.Routine
+              "standing", JStr(RoutineStatus.encode c.Standing)
+              "act",
+              (match c.Act with
+               | RunRoutine artifact -> Canonical.typed "run" [ "artifact", JStr artifact ]
+               | RegisterThrough None -> Canonical.typed "register" []
+               | RegisterThrough(Some d) -> Canonical.typed "register" [ "derivation", Wire.encodeRoutineDerivation d ]
+               | HardCriterion -> Canonical.typed "hardCriterion" [])
+              "expect",
+              (match c.Expect with
+               | RoutineBytes bytes -> Canonical.typed "snapshot" [ "bytes", JStr bytes ]
+               | RoutineAdmitted -> Canonical.typed "admitted" []
+               | RoutineRefusedAs code -> Canonical.typed "refused" [ "code", JStr code ]) ]
+
     /// The `invariants` key is emitted only when the family is populated.
     ///
     /// That is what keeps an existing corpus byte-identical after this seam version: a dialect
@@ -659,6 +764,10 @@ module Conformance =
             @ (match c.Remedies with
                | [] -> []
                | xs -> [ "remedies", JArr(xs |> List.map encodeRemedyCase) ])
+            // And for the routine family (seam 1.5).
+            @ (match c.Routines with
+               | [] -> []
+               | xs -> [ "routines", JArr(xs |> List.map encodeRoutineCase) ])
         )
 
     /// Render a corpus for storage: canonical key order (Ordinal, as everywhere else in
@@ -1689,6 +1798,191 @@ module Conformance =
                else
                    fail family c.Name Codes.remedyNondeterministic "repeated readings of the catalogue differ") ]
 
+    // ---- routines (the optional eleventh obligation, D53) ----------------------
+
+    /// The routine catalogue's own shape: identities distinct by (id, version) with a definition
+    /// hash, each described, and each producing at least one quantity the output catalogue
+    /// declares, in the declared unit. A dialect declaring no routines passes visibly.
+    let private routineShape (d: IDialect<'Spec>) : CheckResult list =
+        let family = "routines"
+        let declared = Seam.routines d
+
+        if List.isEmpty declared then
+            [ ok family "*" Codes.routineDuplicate "the dialect declares no routines (optional)" ]
+        else
+            let quantities = Seam.quantities d
+            let label (x: RoutineDeclaration) = RoutineRef.label x.Routine
+
+            let dupes =
+                declared
+                |> List.countBy (fun x -> x.Routine.Id, x.Routine.Version)
+                |> List.filter (fun (_, n) -> n > 1)
+                |> List.map (fun ((id, version), _) -> id + "@" + version)
+
+            let undescribed =
+                declared
+                |> List.filter (fun x ->
+                    x.Routine.Id.Trim() = ""
+                    || x.Routine.Version.Trim() = ""
+                    || x.Routine.DefinitionHash.Trim() = ""
+                    || x.Description.Trim() = "")
+                |> List.map label
+
+            let produces (o: RoutineOutput) =
+                quantities |> List.exists (fun q -> q.Name = o.Quantity && q.Unit = o.Unit)
+
+            let outputless =
+                declared
+                |> List.filter (fun x -> List.isEmpty x.Outputs || not (List.forall produces x.Outputs))
+                |> List.map label
+
+            let check' code okText failText xs =
+                if List.isEmpty xs then
+                    ok family "*" code okText
+                else
+                    fail family "*" code (failText + String.concat ", " xs)
+
+            [ check'
+                  Codes.routineDuplicate
+                  (sprintf "%d routines, identities distinct" (List.length declared))
+                  "duplicated routine identities: "
+                  dupes
+              check'
+                  Codes.routineUndescribed
+                  "every routine carries an id, a version, a definition hash and a description"
+                  "missing an id, a version, a definition hash or a description: "
+                  undescribed
+              check'
+                  Codes.routineOutputs
+                  "every routine produces quantities the output catalogue declares, in the declared unit"
+                  "producing nothing, or a quantity the output catalogue does not declare as produced: "
+                  outputless ]
+
+    /// The record a routine fixture runs against: the routine registered under the cited
+    /// identity with the outputs the dialect declares for its id and version, then validated by a
+    /// person or retired as the fixture says. A dialect that declares no such id and version
+    /// gets no record; the act then reads the refusal the seam gives for an unbound routine.
+    let private standingRecord (d: IDialect<'Spec>) (c: RoutineCase) : Exploration =
+        let r = c.Routine
+        let at = "2026-01-01T00:00:00Z"
+
+        let outputs =
+            Seam.routines d
+            |> List.tryFind (fun x -> x.Routine.Id = r.Id && x.Routine.Version = r.Version)
+            |> Option.map (fun x -> x.Outputs)
+            |> Option.defaultValue []
+
+        let registered =
+            Routines.register
+                { Routine = r
+                  Dialects = [ d.Identity.Id ]
+                  Outputs = outputs
+                  Derivation = None
+                  Reason = "conformance"
+                  RegisteredBy = "conformance"
+                  RegisteredAt = at }
+                Routines.empty
+
+        let stood =
+            match c.Standing, registered with
+            | RoutineRegistered, _
+            | _, Error _ -> registered
+            | RoutineValidated, Ok book ->
+                Routines.recordRun
+                    { Routine = r
+                      VectorSetHash = "conformance"
+                      Results =
+                        [ { Vector = "conformance"
+                            Passed = true
+                            Detail = "" } ]
+                      RunBy = "conformance"
+                      RunAt = at }
+                    book
+                |> Result.bind (Routines.validate r "conformance" (PersonActor "conformance") at "conformance")
+            | RoutineRetired, Ok book -> Routines.retire r "conformance" at "conformance" book
+
+        { Exploration.empty with
+            Routines = stood |> Result.defaultValue Routines.empty }
+
+    /// What one routine fixture's act produced, in the expectation's own vocabulary.
+    let private routineAct (d: IDialect<'Spec>) (c: RoutineCase) : RoutineExpectation =
+        let e = standingRecord d c
+
+        let refused (r: RoutineRefusal) = RoutineRefusedAs(RoutineRefusal.code r)
+
+        match c.Act with
+        | RunRoutine artifact ->
+            match Seam.runRoutine d e c.Routine artifact with
+            | Ok s -> RoutineBytes(Wire.renderOutputSnapshot s)
+            | Error r -> refused r
+        | RegisterThrough derivation ->
+            match Seam.registerRoutine d c.Routine derivation "conformance" "conformance" "2026-01-01T00:00:00Z" with
+            | Ok _ -> RoutineAdmitted
+            | Error r -> refused r
+        | HardCriterion ->
+            let quantity =
+                match Routines.tryEntry c.Routine e.Routines with
+                | Some entry ->
+                    match entry.Registration.Outputs with
+                    | o :: _ -> o.Quantity
+                    | [] -> ""
+                | None -> ""
+
+            let criterion =
+                { Id = "conformance-hard"
+                  Quantity = quantity
+                  Scope = ""
+                  Unit = None
+                  Expectation = Sign Positive
+                  Force = Hard
+                  Source = SourceRef "conformance"
+                  Strength = Firm
+                  Routine = Some c.Routine }
+
+            match Scoring.register e [ criterion ] "" "conformance" "2026-01-01T00:00:00Z" with
+            | Ok _ -> RoutineAdmitted
+            | Error(RoutineFindings(r :: _)) -> refused r
+            | Error other -> RoutineRefusedAs(ScoringRefusal.describe other)
+
+    let private describeExpectation (x: RoutineExpectation) : string =
+        match x with
+        | RoutineBytes bytes -> bytes
+        | RoutineAdmitted -> "admitted"
+        | RoutineRefusedAs code -> "refused (" + code + ")"
+
+    let private runRoutineCase (d: IDialect<'Spec>) (c: RoutineCase) : CheckResult list =
+        let family = "routines"
+
+        if List.isEmpty (Seam.routines d) then
+            [ fail
+                  family
+                  c.Name
+                  Codes.routineUndeclared
+                  "the corpus carries routine fixtures for a dialect that declares no routines" ]
+        else
+            let first = routineAct d c
+
+            let drift =
+                if first = c.Expect then
+                    ok family c.Name Codes.routineDrift ("the act produces the pinned " + describeExpectation first)
+                else
+                    fail
+                        family
+                        c.Name
+                        Codes.routineDrift
+                        ("expected "
+                         + describeExpectation c.Expect
+                         + ", got "
+                         + describeExpectation first)
+
+            let determinism =
+                if [ 1..3 ] |> List.forall (fun _ -> routineAct d c = first) then
+                    ok family c.Name Codes.routineNondeterministic "three acts agree"
+                else
+                    fail family c.Name Codes.routineNondeterministic "repeated acts on one fixture differ"
+
+            [ drift; determinism ]
+
     // ---- the run -------------------------------------------------------------
 
     /// Run a dialect against a corpus, as a host implementing `host` would.
@@ -1726,6 +2020,8 @@ module Conformance =
         @ describeChecks d corpus.Projector
         @ remedyShape d
         @ (corpus.Remedies |> List.collect (runRemedyCase d))
+        @ routineShape d
+        @ (corpus.Routines |> List.collect (runRoutineCase d))
 
     /// Run against the seam version this build implements.
     let run (d: IDialect<'Spec>) (corpus: DialectCorpus) : CheckResult list = runWith SeamVersion.current d corpus

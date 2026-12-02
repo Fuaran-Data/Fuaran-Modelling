@@ -61,6 +61,12 @@ module SeamVersion =
 
     /// The seam version this library implements.
     ///
+    /// 1.5 refined output projection with the OPTIONAL routine-catalogue obligation
+    /// (`IRoutineCatalogue`, D53): a dialect declares its post-fit routines and binds each to an
+    /// implementation. Minor on the same test and by the same construction as 1.1 to 1.4 before
+    /// it: the eighth obligation's members are unchanged, and a dialect that declares no routine
+    /// keeps compiling and conforming.
+    ///
     /// 1.4 added the OPTIONAL remedy-catalogue obligation (`IRemedyCatalogue`, D51), minor on the
     /// same test and by the same construction as 1.1 to 1.3 before it.
     ///
@@ -76,7 +82,7 @@ module SeamVersion =
     /// separate interface rather than by a member on `IDialect`. Adding a member there would
     /// have stopped every existing dialect compiling, which is a MAJOR change however small the
     /// member.
-    let current: SeamVersion = { Major = 1; Minor = 4 }
+    let current: SeamVersion = { Major = 1; Minor = 5 }
 
     let encode (v: SeamVersion) : string = string v.Major + "." + string v.Minor
 
@@ -453,6 +459,49 @@ type IRemedyCatalogue =
     /// quantity admits, and each naming at least one move, move ids distinct within the remedy.
     abstract Remedies: RemedyDeclaration list
 
+/// One routine a dialect declares (D53): its identity, the quantities it produces, and a line a
+/// person choosing routines reads. The definition hash is the dialect's statement of what the
+/// bound implementation computes; the record registers the same identity, and a run through the
+/// binding is refused where the two disagree.
+type RoutineDeclaration =
+    { Routine: RoutineRef
+      Description: string
+      Outputs: RoutineOutput list }
+
+/// The OPTIONAL eleventh obligation, added at seam 1.5: the routine catalogue (D53). It refines
+/// the eighth: a quantity read off an artifact is computed by a named, versioned routine, and the
+/// snapshot says which.
+///
+/// The dialect declares its routines and binds each to an implementation. Executing a routine runs
+/// through the binding; the manager checks the identity against the record before the run and
+/// stamps every quantity the run reports with it after. A routine's body stays opaque, as a spec
+/// payload is: the manager stores and checks identities, contracts and validation records, never
+/// the computation.
+///
+/// A new version may name its predecessor and carry the edit that produced it as an opaque payload
+/// only the dialect can apply. `ApplyDerivation` applies it and answers the definition hash it
+/// yields; the manager refuses a derivation whose answer is not the new version's hash.
+///
+/// Optional, and carried by a separate interface, on the pattern the seventh set (D28, D14's only
+/// test): changing the eighth obligation's members would stop every dialect that implements it
+/// compiling, which is major. A dialect that does not implement this one declares no routine, and
+/// its snapshots carry no routine reference, which is what they carried before. Not generic in
+/// `'Spec`: a routine reads the artifact, as the snapshot does.
+type IRoutineCatalogue =
+
+    /// The routines this dialect declares: identities distinct by (id, version), each described,
+    /// each producing at least one quantity its output catalogue declares, in that quantity's unit.
+    abstract Routines: RoutineDeclaration list
+
+    /// Run one declared routine over a fitted artifact, through its binding. Deterministic in the
+    /// artifact's bytes; every quantity it reports is one of the routine's declared outputs. A
+    /// refusal says why the routine could not compute.
+    abstract Run: routine: RoutineRef -> artifact: string -> Result<OutputSnapshot, string>
+
+    /// Apply a derivation payload to a declared predecessor and answer the definition hash the
+    /// result has. A refusal says why the payload could not be applied.
+    abstract ApplyDerivation: predecessor: RoutineRef -> payload: string -> Result<string, string>
+
 /// Seam-level operations over any dialect.
 [<RequireQualifiedAccess>]
 module Seam =
@@ -585,6 +634,133 @@ module Seam =
         match check d with
         | Error skew -> Error skew
         | Ok() -> Ok(Remedies.forCriterion (remedies d) c)
+
+    // ---- the optional routine-catalogue obligation (D53) -----------------------
+
+    /// The routines a dialect declares — empty when it declares none, and equally empty when it
+    /// does not implement the obligation, for the reason `invariants` does not tell the two apart.
+    let routines (d: IDialect<'Spec>) : RoutineDeclaration list =
+        match box d with
+        | :? IRoutineCatalogue as c -> c.Routines
+        | _ -> []
+
+    let private sameRoutine (r: RoutineRef) (x: RoutineDeclaration) =
+        x.Routine.Id = r.Id && x.Routine.Version = r.Version
+
+    /// The binding a dialect has for a routine, checked against the identity cited: `NotBound`
+    /// where the dialect declares no such id and version, `BindingHashMismatch` where it declares
+    /// them with another definition hash.
+    let binding (d: IDialect<'Spec>) (r: RoutineRef) : Result<RoutineDeclaration, RoutineRefusal> =
+        match routines d |> List.tryFind (sameRoutine r) with
+        | None -> Error(NotBound(r.Id, r.Version))
+        | Some x when x.Routine.DefinitionHash <> r.DefinitionHash ->
+            Error(BindingHashMismatch(r.Id, r.Version, x.Routine.DefinitionHash, r.DefinitionHash))
+        | Some x -> Ok x
+
+    /// Run one routine over an artifact through the dialect's binding, refusing first on seam
+    /// skew, then where the record and the binding disagree about the routine, and stamping every
+    /// quantity the run reports with the routine's identity.
+    ///
+    /// The checks, in order: the record registers the routine with the hash cited
+    /// (`UnknownRoutine`, `RoutineHashMismatch`); the routine is not retired; the dialect binds it
+    /// with the same hash (`NotBound`, `BindingHashMismatch`); the run computes (`RoutineFailed`);
+    /// and every quantity reported is one the registration declares (`QuantityNotProduced`). The
+    /// routine's validation status is not checked here: an unvalidated routine's quantities are
+    /// shown and marked, and which criteria they may feed is decided where criteria are judged.
+    let runRoutine
+        (d: IDialect<'Spec>)
+        (e: Exploration)
+        (r: RoutineRef)
+        (artifact: string)
+        : Result<OutputSnapshot, RoutineRefusal> =
+        match check d with
+        | Error skew -> Error(RoutineFailed(r.Id, r.Version, SeamRefusal.describe skew))
+        | Ok() ->
+            match Routines.resolve r e.Routines with
+            | Error refusal -> Error refusal
+            | Ok entry when Routines.statusOf entry = RoutineRetired -> Error(RoutineIsRetired(r.Id, r.Version))
+            | Ok entry ->
+                match binding d r, box d with
+                | Error refusal, _ -> Error refusal
+                | Ok _, (:? IRoutineCatalogue as c) ->
+                    match c.Run r artifact with
+                    | Error reason -> Error(RoutineFailed(r.Id, r.Version, reason))
+                    | Ok snapshot ->
+                        let produced = entry.Registration.Outputs |> List.map (fun o -> o.Quantity)
+
+                        match
+                            snapshot.Quantities
+                            |> List.tryFind (fun q -> not (List.contains q.Name produced))
+                        with
+                        | Some q -> Error(QuantityNotProduced(q.Name, r.Id, r.Version))
+                        | None ->
+                            Ok { Quantities = snapshot.Quantities |> List.map (fun q -> { q with Routine = Some r }) }
+                | Ok _, _ -> Error(NotBound(r.Id, r.Version))
+
+    /// The snapshot a fitted artifact yields under a set of routines: the dialect's own snapshot
+    /// with every quantity a routine reports appended, each stamped with its routine. The first
+    /// refusal ends the read.
+    let snapshotThrough
+        (d: IDialect<'Spec>)
+        (e: Exploration)
+        (rs: RoutineRef list)
+        (artifact: string)
+        : Result<OutputSnapshot, Choice<string, RoutineRefusal>> =
+        match snapshot d artifact with
+        | Error reason -> Error(Choice1Of2 reason)
+        | Ok own ->
+            let folded =
+                (Ok own, rs)
+                ||> List.fold (fun acc r ->
+                    match acc with
+                    | Error _ -> acc
+                    | Ok so ->
+                        runRoutine d e r artifact
+                        |> Result.map (fun s -> { Quantities = so.Quantities @ s.Quantities }))
+
+            folded |> Result.mapError Choice2Of2
+
+    /// Build the op registering one declared routine, refusing first on seam skew and on an
+    /// identity the dialect does not bind. With a derivation, the dialect applies the payload to
+    /// the predecessor and must answer the new version's definition hash: a derivation that does
+    /// not reproduce the version it explains is refused by name (`DerivationDisagrees`). The fold
+    /// then checks the predecessor is registered and is the same routine.
+    let registerRoutine
+        (d: IDialect<'Spec>)
+        (r: RoutineRef)
+        (derivation: RoutineDerivation option)
+        (reason: string)
+        (registeredBy: string)
+        (registeredAt: string)
+        : Result<ExplorationOp, RoutineRefusal> =
+        match check d with
+        | Error skew -> Error(RoutineFailed(r.Id, r.Version, SeamRefusal.describe skew))
+        | Ok() ->
+            match binding d r with
+            | Error refusal -> Error refusal
+            | Ok declared ->
+                let derived =
+                    match derivation, box d with
+                    | None, _ -> Ok()
+                    | Some v, (:? IRoutineCatalogue as c) ->
+                        match c.ApplyDerivation v.Predecessor v.Payload with
+                        | Error why -> Error(RoutineFailed(r.Id, r.Version, why))
+                        | Ok hash when hash <> r.DefinitionHash ->
+                            Error(DerivationDisagrees(r.Id, r.Version, hash, r.DefinitionHash))
+                        | Ok _ -> Ok()
+                    | Some _, _ -> Error(NotBound(r.Id, r.Version))
+
+                derived
+                |> Result.map (fun () ->
+                    RegisterRoutine
+                        { Registration =
+                            { Routine = r
+                              Dialects = [ d.Identity.Id ]
+                              Outputs = declared.Outputs
+                              Derivation = derivation
+                              Reason = reason
+                              RegisteredBy = registeredBy
+                              RegisteredAt = registeredAt } })
 
     /// The dialect's identity, as the document's manifest records it.
     let stamp (d: IDialect<'Spec>) : DialectStamp =

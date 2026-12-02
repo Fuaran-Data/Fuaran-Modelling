@@ -297,6 +297,10 @@ type OutputRecord =
         /// that passed one.
         Scorecard: Scorecard option
         RecordedAt: string
+        /// Why the fit was scored again, where this record re-scores a fit already scored (D53):
+        /// a re-score is an explicit op with a reason, never a silent recompute, and the record
+        /// it follows stays, naming the routine versions it was judged through.
+        Rescored: string option
     }
 
 /// Why a hard criterion killed a branch (D51): the criterion, the set that judged it, the fit
@@ -627,11 +631,13 @@ type FloorAct =
     | Publishing
     /// Registering or changing a run's criteria set (`Register`, D46).
     | ChangingCriteria
+    /// Validating a routine (`ValidateRoutine`, D53): accepting its vectors is a person's act.
+    | ValidatingRoutine
 
 [<RequireQualifiedAccess>]
 module FloorAct =
 
-    let all = [ Approving; Assenting; Publishing; ChangingCriteria ]
+    let all = [ Approving; Assenting; Publishing; ChangingCriteria; ValidatingRoutine ]
 
     let encode (a: FloorAct) : string =
         match a with
@@ -639,6 +645,7 @@ module FloorAct =
         | Assenting -> "assent"
         | Publishing -> "publication"
         | ChangingCriteria -> "criteriaChange"
+        | ValidatingRoutine -> "routineValidation"
 
     let tryParse (s: string) : Result<FloorAct, string> =
         match all |> List.tryFind (fun a -> encode a = s) with
@@ -647,7 +654,7 @@ module FloorAct =
             Error(
                 "unknown floor act '"
                 + s
-                + "' (expected approval | assent | publication | criteriaChange)"
+                + "' (expected approval | assent | publication | criteriaChange | routineValidation)"
             )
 
 /// The recorded prune kinds of D51, as a grant and a decision card name them.
@@ -958,6 +965,12 @@ type Rejection =
     /// An answer with no reason. The reason becomes a curation reason, and a verdict with no
     /// reason teaches nothing.
     | UnreasonedAnswer of CardId
+    /// A routine op the routine register refused (D53), naming why.
+    | RoutineRefused of RoutineRefusal
+    /// A re-score of a fit no output record scores yet: the first record is a `Score`.
+    | NothingToRescore of StateId * CompositeKey
+    /// A re-score with no reason. A re-score is an explicit act, and the reason is its account.
+    | UnreasonedRescore of StateId * CompositeKey
 
 [<RequireQualifiedAccess>]
 module Rejection =
@@ -1052,6 +1065,19 @@ module Rejection =
         | CardAlreadyAnswered id -> "card '" + id + "' is already answered"
         | UnknownOption(id, option) -> "card '" + id + "' offers no option '" + option + "'"
         | UnreasonedAnswer id -> "the answer to card '" + id + "' carries no reason"
+        | RoutineRefused r -> RoutineRefusal.describe r
+        | NothingToRescore(id, key) ->
+            "state '"
+            + id
+            + "' carries no output record for the fit on vintage '"
+            + key.DatasetVersion
+            + "' to re-score — the first record is a score"
+        | UnreasonedRescore(id, key) ->
+            "re-scoring the fit on vintage '"
+            + key.DatasetVersion
+            + "' of state '"
+            + id
+            + "' needs a reason"
 
 /// Why one branch of a replay did not land.
 ///
@@ -1206,6 +1232,9 @@ type Exploration =
         /// The runs and grants, the ops attributed to them, and the decision cards with their
         /// answers (D52).
         Guidance: Guidance
+        /// The routines registered against this record, with their vector runs, validations and
+        /// transitions (D53). Omitted on the wire when empty.
+        Routines: RoutineBook
     }
 
 [<RequireQualifiedAccess>]
@@ -1220,4 +1249,5 @@ module Exploration =
           Resolutions = Map.empty
           Replays = []
           Criteria = []
-          Guidance = Guidance.empty }
+          Guidance = Guidance.empty
+          Routines = Routines.empty }

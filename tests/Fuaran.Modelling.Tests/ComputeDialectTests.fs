@@ -649,7 +649,8 @@ let outputObligationTests =
                     Expectation = Sign Positive
                     Force = Hard
                     Source = SourceRef "s"
-                    Strength = Weak }
+                    Strength = Weak
+                    Routine = None }
 
               match Seam.checkCriteria ComputeDialect.dialect [ c ] with
               | [ UndeclaredQuantity("c1", "estimate", []) ] -> ()

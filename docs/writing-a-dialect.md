@@ -410,6 +410,28 @@ payload: described at all (`DIALECT-DESCRIBE-FAILED`), the same way three times
 (`DIALECT-DESCRIBE-REFUSED`, which the `UnrequiredHostReference` mutant goes red against). Add the
 interface and raise `TargetsSeam` to 1.3.
 
+## Optional obligation — remedy catalogue (seam 1.4)
+
+A branch a hard criterion killed is not reachable by an ordinary move; it is reached only through a remedy
+for that criterion. Which moves repair which failures is model knowledge, so the dialect declares it. A
+dialect that wants killed branches to be repairable implements a fourth optional interface (D51):
+
+```fsharp
+type IRemedyCatalogue =
+    abstract Remedies: RemedyDeclaration list
+```
+
+Each remedy says which failure patterns it repairs (an expectation kind on one of your output quantities,
+which the quantity must admit) and names typed moves, each a fork or a cherry-pick with an id you own. The
+manager checks a re-entry against your declaration and never decides what a move does to a payload.
+
+**If your dialect predates seam 1.4**, nothing changes for it: it keeps compiling and conforming, and no
+remedy reaches a branch a hard criterion killed, so it stays killed. The conformance harness reads the
+catalogue's shape (ids distinct, each described, each repairing at least one pattern, each naming distinct
+described moves) and, per `remedies` fixture, the remedies the catalogue must name for a pattern, three
+times. A corpus carrying remedy fixtures for a dialect that declares none fails `DIALECT-REMEDY-UNDECLARED`.
+Add the interface and raise `TargetsSeam` to 1.4.
+
 ## Seam versioning
 
 ```fsharp
@@ -457,6 +479,7 @@ every refusal; the dialect restates none of them. Each obligation, read against 
 | Invariants | declined. A dialect with nothing to say across siblings omits the interface. |
 | Output projection | declined at seam 1.2 (D46), and conforming. What it would add is a catalogue of the fit's estimates and their intervals, scoped by predictor, read off Compute's fit result — a change to the dialect, not to the seam. |
 | Model description | declined at seam 1.3 (D47), and conforming. What it would add is the pipeline's sources by role, its host references as requirements and its format version — again a change to the dialect, not to the seam. |
+| Remedy catalogue | declined at seam 1.4 (D51), and conforming. A branch a hard criterion killed then stays killed. |
 
 Three things it shows that the reference dialect cannot.
 

@@ -256,6 +256,22 @@ written into a record by hand is disregarded by the read and named (`ModelLine.r
 of the record and not only of the builder. `Promotion.submit` takes a whole step through the policy, all
 or none; `Promotion.capabilities` is the grant a subject needs to run it.
 
+## Selection — a front and three recorded prunes
+
+A search over model space cannot bound the way a search over numbers can: adding a control can repair a
+wrong sign, so a failing branch does not prove its subtree fails. `Selection` and `Pruning` therefore
+prune in three recorded ways and never by deleting, and add no op kind
+([D51](DECISIONS.md#d51--branch-and-bound-honestly-a-front-over-statistics-and-outputs-and-pruning-as-three-recorded-curation-kinds)):
+
+- **The front** — `Selection`: the branches **not dominated under the declared criteria**, over statistics
+  and outputs. It names what the evidence cannot separate and never a winner; whatever is left off it is
+  listed with its reason. A declared tie-break proposes and resolves nothing.
+- **Kill by criterion** — a `Curate` naming the hard criterion and the value that failed. A `Keep` cannot
+  lift it, and the branch refuses every move into it except one a remedy grants.
+- **Set aside** — a `Curate` naming the dominating alternative and the axes. It returns by derivation, not
+  by an op: when the domination no longer holds, the branch is on the front again.
+- **Budget exhausted** — a `Curate` naming the budget and what was left unexpanded. It rejects nothing.
+
 ## Using it
 
 ```fsharp
@@ -306,8 +322,8 @@ Session.ofJsonl hashFn text          // verified on the way in — a tampered id
 
 ## Seams
 
-**The dialect seam** (`Fuaran.Modelling.DialectSeam`, now at version 1.3). A dialect supplies six
-things, and may optionally supply three more: the typed spec
+**The dialect seam** (`Fuaran.Modelling.DialectSeam`, now at version 1.4). A dialect supplies six
+things, and may optionally supply four more: the typed spec
 tree for its model class, its validators, a projector that renders that tree to the payload crossing
 the execution wire, a parse-back importer with a residue report, its own gate vocabulary mapped onto
 the generic `(name, threshold, direction)` triple, and a pack schema. The manager sees only the
@@ -318,7 +334,10 @@ output projection: a quantity catalogue plus a snapshot computed from the fitted
 what lets the manager record output criteria and scorecards (the `Register` and `Score` ops) without
 holding an opinion about any quantity. The optional ninth, added at seam 1.3, is a model description
 (`IModelDescription`, D47): the dialect states what a spec body depends on, and the manager writes
-the model specification document around that statement. Each optional obligation is carried by a
+the model specification document around that statement. The optional tenth, added at seam 1.4, is a remedy
+catalogue (`IRemedyCatalogue`, D51): the dialect declares which moves repair which failure of an output
+quantity, so a branch a hard criterion killed can be re-entered through one, and the manager never decides
+what a move does to a payload. Each optional obligation is carried by a
 separate interface (on the pattern D28 set for the seventh), so adding it broke no dialect written
 before it.
 

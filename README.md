@@ -272,6 +272,35 @@ prune in three recorded ways and never by deleting, and add no op kind
   by an op: when the domination no longer holds, the branch is on the front again.
 - **Budget exhausted** — a `Curate` naming the budget and what was left unexpanded. It rejects nothing.
 
+## The guided record — a practitioner and an agent on one record
+
+A practitioner and an agent can work one decision record, with a dial between doing the work by hand and
+delegating it, and closing the conversation loses no model state. The library holds the record's half — what
+was done under whose authority and why, the questions put to the practitioner, and the answers; the agent,
+its prompts and the policy an application chooses stay in the application
+([D52](DECISIONS.md#d52--the-guided-record-provenance-from-op-to-mandate-to-turn-grants-under-a-fixed-floor-decision-cards-and-the-agreement-rate-by-kind)).
+It adds op cases, unlike D50 and D51:
+
+- **Provenance** — `Mandate`, `Card` and `Answer` are ops, and `Under` wraps any op to name the mandate and
+  the dialect move behind it. An op made under nothing encodes to the bytes it always did.
+  `Provenance.behind` answers, for a branch, the run or grant and the turn behind it (op, then mandate,
+  then turn); `Provenance.ofBranch` lists every attributed op on it.
+- **Grants** (`Grants.fs`) — a mandate is a run, which only records why the work happened, or a grant, which is
+  the authority for what it carries: a scope, the acts, a fit budget, and an expiry. The fold refuses an op
+  outside those terms (`OutsideGrant`), refuses a fit once the budget is spent (`BudgetSpent`), and never
+  extends one silently. `Grants.progress` reports fits used and left.
+- **The floor is fixed** — approval, assent, publication and a change of criteria are never delegable. The fold
+  refuses them (`NeverDelegable`) under any mandate, and a grant policy cannot declare them.
+- **The grant policy is the application's** — a `GrantPolicy` declares the grant kinds and who may grant, and
+  `Session.submitMandate` records a mandate only through it. `GrantPolicy.none` is the default: with no
+  declared policy nobody may grant.
+- **Decision cards** (`Decisions.fs`) — a card holds a decision kind, options each resting on a fit's scorecard,
+  the recommendation, the reasoning and what was not tried; an answer gives a reason in the practitioner's
+  words, which becomes the curation reason. An unanswered card blocks only what depends on it. Across a
+  forest, `Forest.batchAnswer` records one answer per covered sibling and lists every exception.
+- **The agreement rate** — a read, per decision kind, of how many answered cards took the recommendation.
+  It is evidence for widening autonomy, and nothing here reads it to change what a grant allows.
+
 ## Using it
 
 ```fsharp

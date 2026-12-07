@@ -29,6 +29,6 @@
     <!-- Compute enters the repository HERE and nowhere else (DECISIONS D45): a consumer that
          never fits a Compute model never restores it. -->
     <PackageReference Include="Fuaran.Compute.DataFrame" />
-    <PackageReference Include="Fuaran.Compute.LinearAlgebra" />
+    <PackageReference Include="Fuaran.Compute.Regression" />
   </ItemGroup>
 </Project>

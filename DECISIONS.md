@@ -1913,3 +1913,36 @@ In the types the change is breaking: `ScoreRow` gains a field in both the manage
 package, and each gains a `QuantityRef` record. The contract pack's two pins on a scored card move to
 carry the member, the specification-document corpus re-emits with it, and the execution tier's manifest
 pin moves with the specification it snapshots.
+
+## D57 — The 0.8.0 floor moves to Core 0.46.0 / Compute 0.50.1 as one pair, and the mirror carries `providerRefused`
+
+Two changes close out the `0.8.0` draft (data#61).
+
+**Core and Compute move together to `0.46.0` / `0.50.1`.** D45 held `FuaranCoreVersion` at `0.41.0`
+while `FuaranComputeVersion` sat at `0.44.0`, because the Core and Compute families must resolve one
+Core across every package here. `Fuaran.Compute.* 0.50.1` is published on `Fuaran.Core 0.46.0`, so
+the hold lifts and both properties move in one commit: `FuaranCoreVersion` `0.41.0 -> 0.46.0` and
+`FuaranComputeVersion` `0.44.0 -> 0.50.1`. Crossing Core `0.41.0 -> 0.46.0` required no source
+change in any package. Crossing Compute `0.44.0 -> 0.50.1` moved `GlmControl` from
+`Fuaran.Compute.LinearAlgebra` to `Fuaran.Compute.Regression`, so `Fuaran.Modelling.Compute` replaces
+its direct `Fuaran.Compute.LinearAlgebra` reference with `Fuaran.Compute.Regression` and calls
+`Regression.GlmControl.create`. The dependency rule of D45 is unchanged — `Fuaran.Modelling`,
+`Fuaran.Modelling.DialectSeam`, and `Fuaran.Modelling.Execution` reference no Compute assembly — and
+every project restores a single `Fuaran.Core 0.46.0` graph with zero version-downgrade or
+nearest-match warnings. No byte any codec or conformance corpus writes moved.
+
+**The execution mirror follows the specification's `providerRefused` case (D23).** The
+model-execution specification registered the `providerRefused` refusal class (§5.7.1, carrying a
+§7-lexical `reason` identifier and `detail`), the `refused` outcome lifecycle status (§7.7), the
+late `refusal` member on `fitOutcome` (§5.4, carried when and only when `status` is `refused`), and
+two reject classes (`outcome-refusal-mismatch` and `refusal-provider-refused-malformed`, §7.9). Per
+D23, the manifest pin is never advanced without mirroring what moved: `Refusal` gains
+`ProviderRefused of reason: string * detail: string`, `Registry.outcomeStatuses` gains `"refused"`,
+`FitOutcome` gains `Refusal: Refusal option`, `Codec` encodes and decodes both (emitting `refusal`
+as a late member after `status` and omitting it when `None`) and validates `outcome-refusal-mismatch`
+on outcomes and `refusal-provider-refused-malformed` wherever a refusal rides (refusal document,
+receipt, outcome, outcome page), and `Conformance.pinnedManifestDigest` advances to the corpus
+carrying those vectors in the same commit. Per D24, `Fuaran.Modelling.BackendRefusal` is not widened:
+`Bridge.toManagerRefusal` narrows `ProviderRefused` to `BackendPolicyRefused "wire:providerRefused"`.
+In the types the mirror change is breaking (`FitOutcome` gains a field and `Refusal` gains a case),
+and on the wire it is additive — every existing vector keeps its bytes.

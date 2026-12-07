@@ -461,7 +461,7 @@ let tests =
                 test "an aliased design is fitted and observed as rank deficient, a clean one is not" {
                     // Through the evaluator rather than asserted from a description, so a change
                     // in how Compute reports aliasing turns this red rather than the gate silent.
-                    // Compute 0.44.0 fits an aliased design: the aliased term stays in the
+                    // Compute fits an aliased design: the aliased term stays in the
                     // Coefficients table with no estimate, and Summary states the rank reached.
                     let data =
                         table

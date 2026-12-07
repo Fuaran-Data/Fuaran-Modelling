@@ -244,6 +244,59 @@ let corpusTests =
                   "query-cursor-invalid has no vector: a cursor is refused against the executor's state"
           }
 
+          test
+              "a provider's refusal round-trips on its own and on a refused outcome, and its reject classes fire by name" {
+              let vectors = (SpecCorpus.manifest ()).Vectors
+
+              let vector id =
+                  vectors |> List.find (fun v -> v.Id = id)
+
+              match Codec.read (SpecCorpus.load (vector "refusal/provider-refused")) with
+              | Ok(RefusalDoc(ProviderRefused(reason, detail) as r)) ->
+                  Expect.equal reason "input-outside-fitted-range" "reason is preserved"
+                  Expect.isTrue (detail.Length > 0) "detail is preserved"
+
+                  Expect.equal
+                      (Bridge.toManagerRefusal r)
+                      (Fuaran.Modelling.BackendPolicyRefused "wire:providerRefused")
+                      "the bridge narrows providerRefused by wire class (D24)"
+              | other -> failtestf "expected ProviderRefused, got %A" other
+
+              match Codec.read (SpecCorpus.load (vector "fit-outcome/outcome-refused")) with
+              | Ok(FitOutcomeDoc o) ->
+                  Expect.equal o.Status "refused" "status is refused"
+
+                  match o.Refusal with
+                  | Some(ProviderRefused(reason, _)) ->
+                      Expect.equal reason "seed-not-supported" "outcome carries refusal reason"
+                  | other -> failtestf "expected Some ProviderRefused, got %A" other
+              | other -> failtestf "expected FitOutcomeDoc, got %A" other
+
+              let rejects =
+                  [ RejectClass.outcomeRefusalMismatch, "fit-outcome/reject-refused-without-refusal"
+                    RejectClass.outcomeRefusalMismatch, "fit-outcome/reject-refusal-on-failed"
+                    RejectClass.refusalProviderRefusedMalformed, "refusal/reject-provider-refused-malformed" ]
+
+              for expected, id in rejects do
+                  let v = vector id
+                  Expect.equal v.Reject (Some expected) (id + " names its class")
+
+                  match Codec.read (SpecCorpus.load v) with
+                  | Ok _ -> failtestf "%s was read; it must be refused" id
+                  | Error refusal -> Expect.equal refusal.RejectClass expected id
+
+              let missingDetail =
+                  """{"envelopeVersion":1,"kind":"refusal","body":{"class":"providerRefused","reason":"seed-not-supported"}}"""
+
+              match Codec.read missingDetail with
+              | Error refusal ->
+                  Expect.equal
+                      refusal.RejectClass
+                      RejectClass.refusalProviderRefusedMalformed
+                      "providerRefused without detail is refused under refusal-provider-refused-malformed"
+              | Ok _ -> failtest "providerRefused without detail must be refused"
+          }
+
           test "a scorecard carries the verdicts it was given and recomputes none of them" {
               // §5.9 — the verdict is the judging party's. A hard failure, its source and
               // strength, and the unevaluated rows each read back exactly as written;

@@ -3,14 +3,13 @@
     <!-- One property for the Fuaran.Core.* family: the four packages below move as one version,
          and a pin that names it once cannot leave one of them behind. The version is a tagged,
          published release, so every package here restores from nuget.org and nowhere else. -->
-    <!-- cohort-lag(0.46.0): held at 0.41.0 by D45, which has the Core and Compute families resolve one Core: Fuaran.Compute 0.44.0 is built on Core 0.41.0 and no Compute release is built on Core 0.46.0 yet; moves with the Compute pin when one is -->
-    <FuaranCoreVersion>0.41.0</FuaranCoreVersion>
+    <FuaranCoreVersion>0.46.0</FuaranCoreVersion>
     <!-- One property for the Fuaran.Compute.* family, the second producing repository this
-         repository pins (D45). 0.44.0 is the published release carrying the `Fit` verb, and it
-         is built on Fuaran.Core 0.41.0, the line above, so the two families resolve one Core. A
-         raise here moves FuaranCoreVersion to the Core line the new Compute names, in one
-         change. Only Fuaran.Modelling.Compute references these packages. -->
-    <FuaranComputeVersion>0.44.0</FuaranComputeVersion>
+         repository pins (D45). 0.50.1 is built on Fuaran.Core 0.46.0, the line above, so the
+         two families resolve one Core. A raise here moves FuaranCoreVersion to the Core line
+         the new Compute names, in one change. Only Fuaran.Modelling.Compute references these
+         packages. -->
+    <FuaranComputeVersion>0.50.1</FuaranComputeVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Fuaran.Modelling is FSharp.Core-only at runtime beyond the Fuaran.Core.* substrate;
@@ -42,7 +41,13 @@
          a DAG write takes a `Stream` (the hash and the witness declared together,
          `OpStream.canonical`) and answers a `Written` record, and `Canon.render` / `Canon.typed`
          are `Canonical.write Rendering.CrossHost` / `Canonical.typed`. No byte the manager
-         writes moved, which the contract pack's byte pins and the conformance corpus assert. -->
+         writes moved, which the contract pack's byte pins and the conformance corpus assert.
+
+         0.46.0 (2026-12-07, D57): lifted alongside `FuaranComputeVersion` 0.44.0 -> 0.50.1,
+         which builds on Core 0.46.0 so the two families resolve one Core. Crossing Core 0.41.0
+         to 0.46.0 required no source change; crossing Compute 0.44.0 to 0.50.1 moved
+         `GlmControl` from `Fuaran.Compute.LinearAlgebra` to `Fuaran.Compute.Regression`. No
+         byte any writer produces moved. -->
     <PackageVersion Include="Fuaran.Core.OpStream" Version="$(FuaranCoreVersion)" />
     <PackageVersion Include="Fuaran.Core.OpStream.Dag" Version="$(FuaranCoreVersion)" />
     <PackageVersion Include="Fuaran.Core.Wire" Version="$(FuaranCoreVersion)" />
@@ -52,8 +57,9 @@
          for the family. -->
     <PackageVersion Include="Fuaran.Core.Unit" Version="$(FuaranCoreVersion)" />
     <!-- The Compute dialect's dependencies (D45): the pipeline, its codec and pipeline hash, and
-         the fit's iteration control. -->
+         the fit's iteration control (`GlmControl`, moved from LinearAlgebra to Regression in
+         Compute 0.50.1). -->
     <PackageVersion Include="Fuaran.Compute.DataFrame" Version="$(FuaranComputeVersion)" />
-    <PackageVersion Include="Fuaran.Compute.LinearAlgebra" Version="$(FuaranComputeVersion)" />
+    <PackageVersion Include="Fuaran.Compute.Regression" Version="$(FuaranComputeVersion)" />
   </ItemGroup>
 </Project>

@@ -47,6 +47,7 @@ module RejectClass =
     let outcomeDiagnosticUnitInvalid = "outcome-diagnostic-unit-invalid"
     let outcomeDiagnosticUnitOrphan = "outcome-diagnostic-unit-orphan"
     let outcomeGateUnitMismatch = "outcome-gate-unit-mismatch"
+    let outcomeRefusalMismatch = "outcome-refusal-mismatch"
     let submissionGateUnitInvalid = "submission-gate-unit-invalid"
     let queryLimitOutOfRange = "query-limit-out-of-range"
     let queryStatusUnknown = "query-status-unknown"
@@ -66,6 +67,9 @@ module RejectClass =
 
     /// The one class a submitter rather than an executor must catch (§2, §4.5).
     let submissionSpecHashNonCanonical = "submission-spec-hash-non-canonical"
+
+    /// The executor's pre-emit obligation for a provider's refusal (§2, §5.7.1).
+    let refusalProviderRefusedMalformed = "refusal-provider-refused-malformed"
 
 /// Unit text (§3.5): a unit crosses as the ONE canonical text of an admitted unit.
 ///
@@ -196,45 +200,6 @@ module Codec =
     let encodeCost (c: Cost) : Doc =
         DRec [ "unit", DStr c.Unit; "amount", DReal c.Amount ]
 
-    let encodeFitOutcome (o: FitOutcome) : Doc =
-        // A non-finite value is OMITTED rather than encoded as null or zero, because a
-        // diagnostic that did not exist and a diagnostic that was zero are different facts —
-        // and the unit of an omitted diagnostic goes with it, since a unit names a member
-        // `diagnostics` carries (§5.4).
-        let finite =
-            o.Diagnostics
-            |> Map.filter (fun _ v -> not (System.Double.IsNaN v || System.Double.IsInfinity v))
-
-        let units =
-            o.DiagnosticUnits
-            |> Map.filter (fun name _ -> Map.containsKey name finite)
-            |> Map.toList
-
-        DRec(
-            [ "compositeKeyHash", DStr o.CompositeKeyHash
-              "compositeKey", encodeCompositeKey o.CompositeKey
-              "artifactRef", optDoc encodeArtifactRef o.ArtifactRef
-              // A map, so its keys sort.
-              "diagnostics", DMap(finite |> Map.toList |> List.map (fun (k, v) -> k, DReal v)) ]
-            @ late
-                "diagnosticUnits"
-                (if List.isEmpty units then
-                     None
-                 else
-                     Some(DMap(units |> List.map (fun (k, u) -> k, DStr u))))
-            @ [ "gateVerdicts",
-                DList(
-                    o.GateVerdicts
-                    |> List.sortWith (fun a b -> ordinal a.Name b.Name)
-                    |> List.map encodeGateVerdict
-                )
-                "status", DStr o.Status
-                "timing", encodeTiming o.Timing
-                "cost", optDoc encodeCost o.Cost
-                "annotations", DMap(o.Annotations |> Map.toList |> List.map (fun (k, v) -> k, DStr v))
-                "registeredAt", DStr o.RegisteredAt ]
-        )
-
     let rec encodeRefusal (r: Refusal) : Doc =
         let tagged (fields: (string * Doc) list) =
             DRec(("class", DStr(Refusal.wireClass r)) :: fields)
@@ -272,6 +237,7 @@ module Codec =
                 [ "name", DStr name
                   "unit", optDoc DStr gateUnit
                   "reported", optDoc DStr reported ]
+        | ProviderRefused(reason, detail) -> tagged [ "reason", DStr reason; "detail", DStr detail ]
         | ScopeUnavailable -> tagged []
         | Forbidden reason -> tagged [ "reason", DStr reason ]
         | NotFound(what, id) -> tagged [ "what", DStr what; "id", DStr id ]
@@ -285,6 +251,46 @@ module Codec =
         // one. Emitting the class name keeps it legible in a log; inventing the rest
         // would be worse than losing it.
         | Unrecognised(_, message) -> tagged [ "message", DStr message ]
+
+    let encodeFitOutcome (o: FitOutcome) : Doc =
+        // A non-finite value is OMITTED rather than encoded as null or zero, because a
+        // diagnostic that did not exist and a diagnostic that was zero are different facts —
+        // and the unit of an omitted diagnostic goes with it, since a unit names a member
+        // `diagnostics` carries (§5.4).
+        let finite =
+            o.Diagnostics
+            |> Map.filter (fun _ v -> not (System.Double.IsNaN v || System.Double.IsInfinity v))
+
+        let units =
+            o.DiagnosticUnits
+            |> Map.filter (fun name _ -> Map.containsKey name finite)
+            |> Map.toList
+
+        DRec(
+            [ "compositeKeyHash", DStr o.CompositeKeyHash
+              "compositeKey", encodeCompositeKey o.CompositeKey
+              "artifactRef", optDoc encodeArtifactRef o.ArtifactRef
+              // A map, so its keys sort.
+              "diagnostics", DMap(finite |> Map.toList |> List.map (fun (k, v) -> k, DReal v)) ]
+            @ late
+                "diagnosticUnits"
+                (if List.isEmpty units then
+                     None
+                 else
+                     Some(DMap(units |> List.map (fun (k, u) -> k, DStr u))))
+            @ [ "gateVerdicts",
+                DList(
+                    o.GateVerdicts
+                    |> List.sortWith (fun a b -> ordinal a.Name b.Name)
+                    |> List.map encodeGateVerdict
+                )
+                "status", DStr o.Status ]
+            @ late "refusal" (o.Refusal |> Option.map encodeRefusal)
+            @ [ "timing", encodeTiming o.Timing
+                "cost", optDoc encodeCost o.Cost
+                "annotations", DMap(o.Annotations |> Map.toList |> List.map (fun (k, v) -> k, DStr v))
+                "registeredAt", DStr o.RegisteredAt ]
+        )
 
     let encodeFitSubmission (s: FitSubmission) : Doc =
         DRec
@@ -695,6 +701,87 @@ module Codec =
             return { Unit = unitName; Amount = amount }
         }
 
+    let private decodeRefusal (v: JsonValue) : Result<Refusal, string> =
+        res {
+            let! className = field "class" asString v
+
+            match className with
+            | "envelopeVersionMismatch" ->
+                let! received = field "received" asInt v
+                let! accepted = field "accepted" (asList asInt) v
+                return EnvelopeVersionMismatch(received, accepted)
+            | "unknownDocumentKind" ->
+                let! kind = field "kind" asString v
+                let! known = field "known" (asList asString) v
+                return UnknownDocumentKind(kind, known)
+            | "invalidSubmission" ->
+                let! reason = field "reason" asString v
+                return InvalidSubmission reason
+            | "invalidQuery" ->
+                let! reason = field "reason" asString v
+                return InvalidQuery reason
+            | "unknownProvider" ->
+                let! kind = field "kind" asString v
+                let! known = field "known" (asList asString) v
+                return UnknownProvider(kind, known)
+            | "budgetDenied" ->
+                let! quota = field "quota" asReal v
+                let! spent = field "spent" asReal v
+                let! costUnit = field "unit" asString v
+                return BudgetDenied(quota, spent, costUnit)
+            | "gateFailed" ->
+                let! verdicts = field "verdicts" (asList decodeGateVerdict) v
+                return GateFailed verdicts
+            | "policyRefused" ->
+                let! rule = field "rule" asString v
+                return PolicyRefused rule
+            | "gateUnitMismatch" ->
+                let! name = field "name" asString v
+                let! gateUnit = optField "unit" asString v
+                let! reported = optField "reported" asString v
+                return GateUnitMismatch(name, gateUnit, reported)
+            | "providerRefused" ->
+                let! reason = field "reason" asString v
+                let! detail = field "detail" asString v
+                return ProviderRefused(reason, detail)
+            | "scopeUnavailable" -> return ScopeUnavailable
+            | "forbidden" ->
+                let! reason = field "reason" asString v
+                return Forbidden reason
+            | "notFound" ->
+                let! what = field "what" asString v
+                let! id = field "id" asString v
+                return NotFound(what, id)
+            | "substrateUnavailable" ->
+                let! surface = field "surface" asString v
+                return SubstrateUnavailable surface
+            | "scoreRefused" ->
+                let! reason = field "reason" asString v
+                let! detail = field "detail" asString v
+                return ScoreRefused(reason, detail)
+            | "storageFailure" ->
+                let! reason = field "reason" asString v
+                return StorageFailure reason
+            | "unspecified" ->
+                let! message = field "message" asString v
+                return Unspecified message
+            // §5.7.2 rule 2 — an unrecognised class MUST NOT fail. It is read as
+            // `unspecified`, keeping whatever human-readable text can be found, and the
+            // class name is reported so an operator can see an upgrade exists. An
+            // implementation that refuses this is one that breaks on the next additive
+            // change.
+            | other ->
+                let text =
+                    match field "message" asString v with
+                    | Ok m -> m
+                    | Error _ ->
+                        match field "reason" asString v with
+                        | Ok m -> m
+                        | Error _ -> ""
+
+                return Unrecognised(other, text)
+        }
+
     let private decodeFitOutcome (v: JsonValue) : Result<FitOutcome, string> =
         res {
             let! compositeKeyHash = field "compositeKeyHash" asString v
@@ -704,6 +791,7 @@ module Codec =
             let! diagnosticUnits = lateField "diagnosticUnits" (asMap asString) v
             let! gateVerdicts = field "gateVerdicts" (asList decodeGateVerdict) v
             let! status = field "status" asString v
+            let! refusal = lateField "refusal" decodeRefusal v
             let! timing = field "timing" decodeTiming v
             let! cost = optField "cost" decodeCost v
             let! annotations = field "annotations" (asMap asString) v
@@ -717,6 +805,7 @@ module Codec =
                   DiagnosticUnits = diagnosticUnits |> Option.defaultValue Map.empty
                   GateVerdicts = gateVerdicts
                   Status = status
+                  Refusal = refusal
                   Timing = timing
                   Cost = cost
                   Annotations = annotations
@@ -777,83 +866,6 @@ module Codec =
                   Statuses = statuses
                   BatchId = batchId
                   Page = page }
-        }
-
-    let private decodeRefusal (v: JsonValue) : Result<Refusal, string> =
-        res {
-            let! className = field "class" asString v
-
-            match className with
-            | "envelopeVersionMismatch" ->
-                let! received = field "received" asInt v
-                let! accepted = field "accepted" (asList asInt) v
-                return EnvelopeVersionMismatch(received, accepted)
-            | "unknownDocumentKind" ->
-                let! kind = field "kind" asString v
-                let! known = field "known" (asList asString) v
-                return UnknownDocumentKind(kind, known)
-            | "invalidSubmission" ->
-                let! reason = field "reason" asString v
-                return InvalidSubmission reason
-            | "invalidQuery" ->
-                let! reason = field "reason" asString v
-                return InvalidQuery reason
-            | "unknownProvider" ->
-                let! kind = field "kind" asString v
-                let! known = field "known" (asList asString) v
-                return UnknownProvider(kind, known)
-            | "budgetDenied" ->
-                let! quota = field "quota" asReal v
-                let! spent = field "spent" asReal v
-                let! costUnit = field "unit" asString v
-                return BudgetDenied(quota, spent, costUnit)
-            | "gateFailed" ->
-                let! verdicts = field "verdicts" (asList decodeGateVerdict) v
-                return GateFailed verdicts
-            | "policyRefused" ->
-                let! rule = field "rule" asString v
-                return PolicyRefused rule
-            | "gateUnitMismatch" ->
-                let! name = field "name" asString v
-                let! gateUnit = optField "unit" asString v
-                let! reported = optField "reported" asString v
-                return GateUnitMismatch(name, gateUnit, reported)
-            | "scopeUnavailable" -> return ScopeUnavailable
-            | "forbidden" ->
-                let! reason = field "reason" asString v
-                return Forbidden reason
-            | "notFound" ->
-                let! what = field "what" asString v
-                let! id = field "id" asString v
-                return NotFound(what, id)
-            | "substrateUnavailable" ->
-                let! surface = field "surface" asString v
-                return SubstrateUnavailable surface
-            | "scoreRefused" ->
-                let! reason = field "reason" asString v
-                let! detail = field "detail" asString v
-                return ScoreRefused(reason, detail)
-            | "storageFailure" ->
-                let! reason = field "reason" asString v
-                return StorageFailure reason
-            | "unspecified" ->
-                let! message = field "message" asString v
-                return Unspecified message
-            // §5.7.2 rule 2 — an unrecognised class MUST NOT fail. It is read as
-            // `unspecified`, keeping whatever human-readable text can be found, and the
-            // class name is reported so an operator can see an upgrade exists. An
-            // implementation that refuses this is one that breaks on the next additive
-            // change.
-            | other ->
-                let text =
-                    match field "message" asString v with
-                    | Ok m -> m
-                    | Error _ ->
-                        match field "reason" asString v with
-                        | Ok m -> m
-                        | Error _ -> ""
-
-                return Unrecognised(other, text)
         }
 
     let private decodeReceipt (v: JsonValue) : Result<SubmissionReceipt, string> =
@@ -1136,6 +1148,43 @@ module Codec =
         else
             Ok()
 
+    let validateRefusal (r: Refusal) : Result<unit, ReadRefusal> =
+        match r with
+        | ProviderRefused(reason, _) when not (Registry.isWellFormedIdentifier reason) ->
+            let detail =
+                "providerRefused.reason '"
+                + reason
+                + "' is not an identifier under the §7 lexical rule"
+
+            refuse RejectClass.refusalProviderRefusedMalformed (InvalidSubmission detail) detail
+        | _ -> Ok()
+
+    let private validateRefusalRaw (v: JsonValue) : Result<unit, ReadRefusal> =
+        match field "class" asString v with
+        | Ok "providerRefused" ->
+            match field "reason" asString v, field "detail" asString v with
+            | Error e, _ ->
+                let detail = "providerRefused.reason: " + e
+                refuse RejectClass.refusalProviderRefusedMalformed (InvalidSubmission detail) detail
+            | Ok reason, _ when not (Registry.isWellFormedIdentifier reason) ->
+                let detail =
+                    "providerRefused.reason '"
+                    + reason
+                    + "' is not an identifier under the §7 lexical rule"
+
+                refuse RejectClass.refusalProviderRefusedMalformed (InvalidSubmission detail) detail
+            | Ok _, Error e ->
+                let detail = "providerRefused.detail: " + e
+                refuse RejectClass.refusalProviderRefusedMalformed (InvalidSubmission detail) detail
+            | Ok _, Ok _ -> Ok()
+        | _ -> Ok()
+
+    let private validateOutcomeRefusalRaw (v: JsonValue) : Result<unit, ReadRefusal> =
+        match prop "refusal" v with
+        | Ok(JsonNull)
+        | Error _ -> Ok()
+        | Ok refusalValue -> validateRefusalRaw refusalValue
+
     let validateOutcome (o: FitOutcome) : Result<unit, ReadRefusal> =
         match checkAddress RejectClass.outcomeCompositeKeyMismatch o.CompositeKeyHash o.CompositeKey with
         | Error e -> Error e
@@ -1187,7 +1236,20 @@ module Codec =
                     + text (Map.tryFind g.Name o.DiagnosticUnits)
 
                 refuse RejectClass.outcomeGateUnitMismatch (InvalidSubmission detail) detail
-            | None, None, None -> validateVintage o.CompositeKey.Vintage
+            | None, None, None ->
+                // §5.4 — a refused outcome carries the provider's refusal, and only a
+                // refused outcome carries one.
+                match o.Status = "refused", o.Refusal with
+                | true, None ->
+                    let detail = "outcome status is 'refused' and carries no refusal"
+                    refuse RejectClass.outcomeRefusalMismatch (InvalidSubmission detail) detail
+                | false, Some _ ->
+                    let detail = "a '" + o.Status + "' outcome must not carry a refusal"
+                    refuse RejectClass.outcomeRefusalMismatch (InvalidSubmission detail) detail
+                | true, Some r ->
+                    validateRefusal r
+                    |> Result.bind (fun () -> validateVintage o.CompositeKey.Vintage)
+                | false, None -> validateVintage o.CompositeKey.Vintage
 
     let validateQuery (q: RegistryQuery) : Result<unit, ReadRefusal> =
         if q.Page.Limit < Page.minLimit || q.Page.Limit > Page.maxLimit then
@@ -1463,17 +1525,41 @@ module Codec =
                             match firstBad with
                             | Some e -> Error e
                             | None -> body bodyValue decodeBatch FitSubmissionBatchDoc validateBatch
-                        | "submissionReceipt" -> body bodyValue decodeReceipt SubmissionReceiptDoc (fun _ -> Ok())
+                        | "submissionReceipt" ->
+                            let rejectedReasons =
+                                match field "rejected" (asList Ok) bodyValue with
+                                | Error _ -> []
+                                | Ok items -> items |> List.choose (fun item -> prop "reason" item |> Result.toOption)
+
+                            (Ok(), rejectedReasons)
+                            ||> List.fold (fun acc r -> acc |> Result.bind (fun () -> validateRefusalRaw r))
+                            |> Result.bind (fun () ->
+                                body bodyValue decodeReceipt SubmissionReceiptDoc (fun receipt ->
+                                    (Ok(), receipt.Rejected)
+                                    ||> List.fold (fun acc r ->
+                                        acc |> Result.bind (fun () -> validateRefusal r.Reason))))
                         | "compositeKey" ->
                             body bodyValue decodeCompositeKey CompositeKeyDoc (fun k -> validateVintage k.Vintage)
-                        | "fitOutcome" -> body bodyValue decodeFitOutcome FitOutcomeDoc validateOutcome
+                        | "fitOutcome" ->
+                            validateOutcomeRefusalRaw bodyValue
+                            |> Result.bind (fun () -> body bodyValue decodeFitOutcome FitOutcomeDoc validateOutcome)
                         | "registryQuery" -> body bodyValue decodeRegistryQuery RegistryQueryDoc validateQuery
                         | "outcomePage" ->
-                            body bodyValue decodeOutcomePage OutcomePageDoc (fun p ->
-                                (Ok(), p.Outcomes)
-                                ||> List.fold (fun acc o -> acc |> Result.bind (fun () -> validateOutcome o)))
+                            let rawOutcomes =
+                                match field "outcomes" (asList Ok) bodyValue with
+                                | Error _ -> []
+                                | Ok items -> items
+
+                            (Ok(), rawOutcomes)
+                            ||> List.fold (fun acc o -> acc |> Result.bind (fun () -> validateOutcomeRefusalRaw o))
+                            |> Result.bind (fun () ->
+                                body bodyValue decodeOutcomePage OutcomePageDoc (fun p ->
+                                    (Ok(), p.Outcomes)
+                                    ||> List.fold (fun acc o -> acc |> Result.bind (fun () -> validateOutcome o))))
                         | "scoreRequest" -> body bodyValue decodeScoreRequest ScoreRequestDoc validateScoreRequest
-                        | "refusal" -> body bodyValue decodeRefusal RefusalDoc (fun _ -> Ok())
+                        | "refusal" ->
+                            validateRefusalRaw bodyValue
+                            |> Result.bind (fun () -> body bodyValue decodeRefusal RefusalDoc validateRefusal)
                         | "outputSnapshot" ->
                             validateOutputVocabularies bodyValue
                             |> Result.bind (fun () ->

@@ -295,6 +295,21 @@ snapshots added the late member, a vector and a reject class, and no existing ve
 guard is expected to read both packages' change as breaking: a record field added. It rides the draft on
 the reasoning above. The seam tag is unchanged at 1.6: nothing is asked of a dialect.
 
+The draft closes with the `Fuaran.Core` 0.41.0 → 0.46.0 / `Fuaran.Compute` 0.44.0 → 0.50.1 floor
+raise and the execution mirror's `providerRefused` case
+([D57](DECISIONS.md#d57--the-080-floor-moves-to-core-0460--compute-0501-as-one-pair-and-the-mirror-carries-providerrefused)).
+Raising Core and Compute together lifts the D45 hold so every package here resolves a single
+`Fuaran.Core 0.46.0` graph; `Fuaran.Modelling.Compute` replaces its direct
+`Fuaran.Compute.LinearAlgebra` reference with `Fuaran.Compute.Regression` (`GlmControl` moved there
+in Compute 0.50.1), and no public type or wire byte of `Fuaran.Modelling`, `Fuaran.Modelling.DialectSeam`
+or `Fuaran.Modelling.Compute` changes. In `Fuaran.Modelling.Execution`, following the specification's
+`providerRefused` case is breaking in the types (`FitOutcome` gained `Refusal: Refusal option`, and
+`Refusal` gained `ProviderRefused of reason: string * detail: string`; `Registry.outcomeStatuses`
+gained `"refused"`, and `RejectClass` gained `outcomeRefusalMismatch` and
+`refusalProviderRefusedMalformed`) and additive on the wire (`refusal` is a late member omitted when
+`None`, so every existing outcome and refusal vector keeps its bytes). `Conformance.pinnedManifestDigest`
+moves in the same commit. The seam tag stays at 1.6. `0.8.0` is ready to tag.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

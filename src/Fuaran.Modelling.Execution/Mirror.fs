@@ -71,7 +71,8 @@ module Registry =
     let mintingAlgorithms = [ "canonical-json-sha256-v1"; "compute-pipeline-sha256-v1" ]
 
     /// §7.7 — outcome lifecycle statuses registered at version 1.
-    let outcomeStatuses = [ "registered"; "accepted"; "approved"; "retired"; "failed" ]
+    let outcomeStatuses =
+        [ "registered"; "accepted"; "approved"; "retired"; "failed"; "refused" ]
 
     /// §7.8 — the sub-reasons a `scoreRefused` may carry.
     let scoreRefusalReasons =
@@ -286,29 +287,6 @@ type Timing =
 /// uninterpreted here.
 type Cost = { Unit: string; Amount: float }
 
-/// What came out, and what names it forever (§5.4).
-///
-/// `Diagnostics` and `Annotations` are MAPS — keys chosen by the emitter at runtime,
-/// so they sort (§3.1 rule 4) where a record's members do not. Nothing in the
-/// specification assigns meaning to a diagnostic name or defines a good value; a gate
-/// is the only place a threshold appears, and the threshold came from the submitter.
-///
-/// `DiagnosticUnits` states what a diagnostic measures, as canonical unit text (§3.5):
-/// every key names a member of `Diagnostics`, and a diagnostic with no entry states no
-/// unit. A late member, omitted from the wire when it has no entries.
-type FitOutcome =
-    { CompositeKeyHash: string
-      CompositeKey: CompositeKey
-      ArtifactRef: ArtifactRef option
-      Diagnostics: Map<string, float>
-      DiagnosticUnits: Map<string, string>
-      GateVerdicts: GateVerdict list
-      Status: string
-      Timing: Timing
-      Cost: Cost option
-      Annotations: Map<string, string>
-      RegisteredAt: string }
-
 // ---- §5.7 refusal -----------------------------------------------------------
 
 /// Every denial, as enumerable data (§5.7).
@@ -334,6 +312,10 @@ type Refusal =
     /// A gate stated in one unit against a diagnostic reported in another (§5.3's gate
     /// rule). Never converted; `None` is "states no unit", which agrees only with `None`.
     | GateUnitMismatch of name: string * gateUnit: string option * reported: string option
+    /// The provider declined the work and stated why (§5.7.1). Terminal: resubmitting the
+    /// identical work gets the identical answer. `reason` is a provider-stable identifier
+    /// under the §7 lexical rule that a program can branch on; `detail` is human-readable.
+    | ProviderRefused of reason: string * detail: string
     | ScopeUnavailable
     | Forbidden of reason: string
     | NotFound of what: string * id: string
@@ -360,6 +342,7 @@ module Refusal =
         | GateFailed _ -> "gateFailed"
         | PolicyRefused _ -> "policyRefused"
         | GateUnitMismatch _ -> "gateUnitMismatch"
+        | ProviderRefused _ -> "providerRefused"
         | ScopeUnavailable -> "scopeUnavailable"
         | Forbidden _ -> "forbidden"
         | NotFound _ -> "notFound"
@@ -394,7 +377,8 @@ module Refusal =
           "scoreRefused"
           "storageFailure"
           "unspecified"
-          "gateUnitMismatch" ]
+          "gateUnitMismatch"
+          "providerRefused" ]
 
     /// A human-readable rendering. Diagnostic only — nothing in the interface compares
     /// these, and an implementation in another language will and should word them
@@ -444,6 +428,7 @@ module Refusal =
             + text gateUnit
             + " but its diagnostic is reported in "
             + text reported
+        | ProviderRefused(reason, detail) -> "provider refused (" + reason + "): " + detail
         | ScopeUnavailable -> "no resolved scope, and every operation here requires one"
         | Forbidden reason -> "forbidden: " + reason
         | NotFound(what, id) -> "no such " + what + " in this scope: '" + id + "'"
@@ -456,6 +441,33 @@ module Refusal =
             + className
             + "' — read as unspecified; an upgrade is available. "
             + message
+
+/// What came out, and what names it forever (§5.4).
+///
+/// `Diagnostics` and `Annotations` are MAPS — keys chosen by the emitter at runtime,
+/// so they sort (§3.1 rule 4) where a record's members do not. Nothing in the
+/// specification assigns meaning to a diagnostic name or defines a good value; a gate
+/// is the only place a threshold appears, and the threshold came from the submitter.
+///
+/// `DiagnosticUnits` states what a diagnostic measures, as canonical unit text (§3.5):
+/// every key names a member of `Diagnostics`, and a diagnostic with no entry states no
+/// unit. A late member, omitted from the wire when it has no entries.
+///
+/// `Refusal` carries the provider's refusal (§5.7.1, `providerRefused`) when, and only
+/// when, `Status` is `"refused"`. A late member, omitted from the wire otherwise.
+type FitOutcome =
+    { CompositeKeyHash: string
+      CompositeKey: CompositeKey
+      ArtifactRef: ArtifactRef option
+      Diagnostics: Map<string, float>
+      DiagnosticUnits: Map<string, string>
+      GateVerdicts: GateVerdict list
+      Status: string
+      Refusal: Refusal option
+      Timing: Timing
+      Cost: Cost option
+      Annotations: Map<string, string>
+      RegisteredAt: string }
 
 // ---- §5.3 fit submission ----------------------------------------------------
 

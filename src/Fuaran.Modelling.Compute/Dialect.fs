@@ -333,7 +333,7 @@ module ComputeDialect =
 
         let control =
             match literal fit.Control.MaxIter, literal fit.Control.Tol with
-            | Some maxIter, Some tol when (LinearAlgebra.GlmControl.create maxIter tol).IsNone ->
+            | Some maxIter, Some tol when (Regression.GlmControl.create maxIter tol).IsNone ->
                 [ finding
                       "CMP-CONTROL-OUT-OF-RANGE"
                       Blocking
@@ -478,7 +478,7 @@ module ComputeDialect =
                       Tol = tol |> Option.map Slot.Lit |> Option.defaultValue s.Fit.Control.Tol }
 
                 match literal control.MaxIter, literal control.Tol with
-                | Some m, Some t when (LinearAlgebra.GlmControl.create m t).IsNone ->
+                | Some m, Some t when (Regression.GlmControl.create m t).IsNone ->
                     Error(MalformedPack("Compute refuses the control maxIter " + string m + ", tol " + string t))
                 | _ ->
                     Ok

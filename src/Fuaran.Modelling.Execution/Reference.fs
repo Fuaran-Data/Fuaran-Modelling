@@ -267,6 +267,7 @@ module ReferenceExecutor =
                 |> Map.filter (fun name _ -> Map.containsKey name diagnostics)
               GateVerdicts = verdicts
               Status = (if passed then "registered" else "failed")
+              Refusal = None
               Timing =
                 { SubmittedAt = config.Instant
                   StartedAt = Some config.Instant

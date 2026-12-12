@@ -1,4 +1,4 @@
-# fuaran-modelling — "drop into the repo, run one command, the thing works".
+﻿# fuaran-modelling — "drop into the repo, run one command, the thing works".
 # Stage-0 shape (library + tests only): publication boundary -> tool restore -> fantomas -> build
 # -> Expecto runner.
 #
@@ -32,7 +32,7 @@ $global:LASTEXITCODE = 0
 if (-not $SkipFormat) {
     dotnet tool restore
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    dotnet fantomas src tests
+    dotnet fantomas --check src tests
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

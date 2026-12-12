@@ -483,7 +483,12 @@ module Codec =
               "kind", DStr(Document.kindOf d)
               "body", encodeBody d ]
 
-    /// The canonical bytes of a document.
+    /// The canonical bytes of a document, returning a typed refusal on non-finite
+    /// reals (§3.1 rule 9) or nesting depth > `Canonical.maxDepth` (§3.1 rule 14).
+    let tryRender (d: Document) : Result<string, string> = Canonical.tryRender (encode d)
+
+    /// The canonical bytes of a document. Raises `ArgumentException` on non-finite
+    /// reals or excessive nesting depth.
     let render (d: Document) : string = Canonical.render (encode d)
 
     // ---- decoding: shape -----------------------------------------------------
@@ -1183,7 +1188,16 @@ module Codec =
         match prop "refusal" v with
         | Ok(JsonNull)
         | Error _ -> Ok()
-        | Ok refusalValue -> validateRefusalRaw refusalValue
+        | Ok refusalValue ->
+            match field "class" asString refusalValue with
+            | Ok cls when cls <> "providerRefused" ->
+                let detail =
+                    "a refused outcome's refusal must have class 'providerRefused', got '"
+                    + cls
+                    + "'"
+
+                refuse RejectClass.outcomeRefusalMismatch (InvalidSubmission detail) detail
+            | _ -> validateRefusalRaw refusalValue
 
     let validateOutcome (o: FitOutcome) : Result<unit, ReadRefusal> =
         match checkAddress RejectClass.outcomeCompositeKeyMismatch o.CompositeKeyHash o.CompositeKey with
@@ -1246,9 +1260,16 @@ module Codec =
                 | false, Some _ ->
                     let detail = "a '" + o.Status + "' outcome must not carry a refusal"
                     refuse RejectClass.outcomeRefusalMismatch (InvalidSubmission detail) detail
-                | true, Some r ->
+                | true, Some(ProviderRefused _ as r) ->
                     validateRefusal r
                     |> Result.bind (fun () -> validateVintage o.CompositeKey.Vintage)
+                | true, Some other ->
+                    let detail =
+                        "a refused outcome's refusal must have class 'providerRefused', got '"
+                        + Refusal.wireClass other
+                        + "'"
+
+                    refuse RejectClass.outcomeRefusalMismatch (InvalidSubmission detail) detail
                 | false, None -> validateVintage o.CompositeKey.Vintage
 
     let validateQuery (q: RegistryQuery) : Result<unit, ReadRefusal> =

@@ -69,6 +69,9 @@ type Doc =
 [<RequireQualifiedAccess>]
 module Canonical =
 
+    /// Maximum container (object/array) nesting depth (§3.1 rule 14, §4.5).
+    let maxDepth = 64
+
     // ---- strings (§3.1 rule 6) ----------------------------------------------
 
     /// The characters the writer escapes: `"`, `\`, and everything below U+0020.
@@ -77,9 +80,9 @@ module Canonical =
             System.ReadOnlySpan<char>([| yield '"'; yield '\\'; for c in 0..0x1f -> char c |])
         )
 
-    /// The characters that end a clean run in the reader: `"` and `\`.
-    let private stringStopSet =
-        System.Buffers.SearchValues.Create(System.ReadOnlySpan<char>([| '"'; '\\' |]))
+    /// The characters that end a clean run in the reader: `"`, `\`, and raw C0
+    /// control characters (U+0000..U+001F, forbidden unescaped by RFC 8259 §7).
+    let private stringStopSet = escapeSet
 
     /// The offset of the first character of `set` at or after `start` in `s`, or -1.
     let private indexOfAny (set: System.Buffers.SearchValues<char>) (s: string) (start: int) : int =
@@ -148,12 +151,16 @@ module Canonical =
         // than off the value.
         if v < 0L then string v else "+" + string v
 
-    /// Read a sign-prefixed decimal string back. The sign is REQUIRED: a bare decimal
-    /// is a different encoding, and accepting it here would let a non-conformant
-    /// emitter through the one place that could have caught it.
+    /// Read a sign-prefixed decimal string back. The sign is REQUIRED, zero is
+    /// strictly `"+0"` (`"-0"` is rejected), and leading zeros (`"+01"`, `"-01"`)
+    /// are rejected (§3.1 rule 8).
     let tryParseInt64Text (s: string) : Result<int64, string> =
         if s.Length < 2 || (s[0] <> '+' && s[0] <> '-') then
             Error("expected a sign-prefixed 64-bit integer (§3.1 rule 8), got '" + s + "'")
+        elif s = "-0" then
+            Error("negative zero '-0' is not a canonical 64-bit integer (§3.1 rule 8)")
+        elif s.Length > 2 && s[1] = '0' then
+            Error("leading zero in 64-bit integer (§3.1 rule 8): '" + s + "'")
         elif s |> Seq.skip 1 |> Seq.exists (fun c -> c < '0' || c > '9') then
             Error("expected a sign-prefixed 64-bit integer (§3.1 rule 8), got '" + s + "'")
         else
@@ -233,21 +240,44 @@ module Canonical =
 
     let private ordinal (a: string) (b: string) = System.String.CompareOrdinal(a, b)
 
-    /// Render a document. No insignificant whitespace, anywhere (§3.1 rule 1).
-    let render (d: Doc) : string =
+    exception private RenderFailure of string
+
+    /// Render a document, returning a typed refusal if nesting exceeds `maxDepth`
+    /// (§3.1 rule 14) or a `DReal` carries a non-finite float (§3.1 rule 9).
+    let tryRender (d: Doc) : Result<string, string> =
         let sb = System.Text.StringBuilder()
 
-        let rec go (d: Doc) =
+        let rec go (depth: int) (d: Doc) =
+            if depth > maxDepth then
+                raise (RenderFailure("nesting depth exceeds maximum of " + string maxDepth))
+
             match d with
             | DNull -> sb.Append "null" |> ignore
             | DBool b -> sb.Append(if b then "true" else "false") |> ignore
             | DStr s -> sb.Append('"').Append(escape s).Append('"') |> ignore
             | DInt i -> sb.Append(string i) |> ignore
             | DI64 v -> sb.Append('"').Append(int64Text v).Append('"') |> ignore
-            | DReal f -> sb.Append(real f) |> ignore
-            | DRec fields -> members fields
-            | DMap entries -> entries |> List.sortWith (fun (a, _) (b, _) -> ordinal a b) |> members
+            | DReal f ->
+                if System.Double.IsNaN f || System.Double.IsInfinity f then
+                    raise (RenderFailure "a non-finite real cannot be encoded (§3.1 rule 9)")
+
+                sb.Append(real f) |> ignore
+            | DRec fields ->
+                if depth >= maxDepth then
+                    raise (RenderFailure("nesting depth exceeds maximum of " + string maxDepth))
+
+                members (depth + 1) fields
+            | DMap entries ->
+                if depth >= maxDepth then
+                    raise (RenderFailure("nesting depth exceeds maximum of " + string maxDepth))
+
+                entries
+                |> List.sortWith (fun (a, _) (b, _) -> ordinal a b)
+                |> members (depth + 1)
             | DList items ->
+                if depth >= maxDepth then
+                    raise (RenderFailure("nesting depth exceeds maximum of " + string maxDepth))
+
                 sb.Append '[' |> ignore
 
                 items
@@ -255,11 +285,11 @@ module Canonical =
                     if i > 0 then
                         sb.Append ',' |> ignore
 
-                    go item)
+                    go (depth + 1) item)
 
                 sb.Append ']' |> ignore
 
-        and members (fields: (string * Doc) list) =
+        and members (childDepth: int) (fields: (string * Doc) list) =
             sb.Append '{' |> ignore
 
             fields
@@ -268,12 +298,22 @@ module Canonical =
                     sb.Append ',' |> ignore
 
                 sb.Append('"').Append(escape k).Append("\":") |> ignore
-                go v)
+                go childDepth v)
 
             sb.Append '}' |> ignore
 
-        go d
-        sb.ToString()
+        try
+            go 0 d
+            Ok(sb.ToString())
+        with RenderFailure msg ->
+            Error msg
+
+    /// Render a document. No insignificant whitespace, anywhere (§3.1 rule 1).
+    /// Raises `ArgumentException` on non-finite reals or nesting depth > `maxDepth`.
+    let render (d: Doc) : string =
+        match tryRender d with
+        | Ok s -> s
+        | Error msg -> invalidArg "d" msg
 
     // ---- the reader ----------------------------------------------------------
 
@@ -309,16 +349,16 @@ module Canonical =
             elif c >= 'A' && c <= 'F' then int c - int 'A' + 10
             else fail "bad hex digit"
 
-        // The string reader copies each clean run (everything up to the next `"` or `\`)
-        // in one append. A raw control character inside a string is accepted, as it
-        // always has been; refusals keep their messages and their offsets.
+        // The string reader copies each clean run (everything up to the next `"`, `\`
+        // or raw control character) in one append. Unescaped U+0000..U+001F control
+        // characters are refused per RFC 8259 §7.
         let parseString () =
             expect '"'
             let start = i
             let close = indexOfAny stringStopSet input i
 
             if close >= 0 && input[close] = '"' then
-                // No escape: the whole string is one run.
+                // No escape and no raw control character: the whole string is one run.
                 i <- close + 1
                 input.Substring(start, close - start)
             else
@@ -334,9 +374,14 @@ module Canonical =
                     if i >= n then
                         fail "unterminated string"
 
+                    let c = input[i]
+
+                    if c < ' ' then
+                        fail ("unescaped control character 0x" + (int c).ToString "x2" + " in string")
+
                     i <- i + 1
 
-                    if input[i - 1] = '"' then
+                    if c = '"' then
                         finished <- true
                     else
                         if i >= n then
@@ -378,11 +423,25 @@ module Canonical =
             if peek () = '-' then
                 i <- i + 1
 
-            while i < n && input[i] >= '0' && input[i] <= '9' do
+            if i >= n then
+                fail "malformed number"
+
+            if input[i] = '0' then
                 i <- i + 1
+
+                if i < n && input[i] >= '0' && input[i] <= '9' then
+                    fail "leading zero in number"
+            elif input[i] >= '1' && input[i] <= '9' then
+                while i < n && input[i] >= '0' && input[i] <= '9' do
+                    i <- i + 1
+            else
+                fail "expected digit in number"
 
             if peek () = '.' then
                 i <- i + 1
+
+                if i >= n || input[i] < '0' || input[i] > '9' then
+                    fail "expected digit after decimal point"
 
                 while i < n && input[i] >= '0' && input[i] <= '9' do
                     i <- i + 1
@@ -392,6 +451,9 @@ module Canonical =
 
                 if peek () = '+' || peek () = '-' then
                     i <- i + 1
+
+                if i >= n || input[i] < '0' || input[i] > '9' then
+                    fail "expected digit in exponent"
 
                 while i < n && input[i] >= '0' && input[i] <= '9' do
                     i <- i + 1
@@ -408,7 +470,7 @@ module Canonical =
             | true, v when not (System.Double.IsNaN v || System.Double.IsInfinity v) -> JsonNumber(v, token)
             | _ -> fail ("malformed number '" + token + "'")
 
-        let rec parseValue () =
+        let rec parseValue (depth: int) =
             skipWs ()
 
             if i >= n then
@@ -416,8 +478,8 @@ module Canonical =
 
             match input[i] with
             | '"' -> JsonString(parseString ())
-            | '{' -> parseObject ()
-            | '[' -> parseArray ()
+            | '{' -> parseObject depth
+            | '[' -> parseArray depth
             | 't' -> literal "true" (JsonBool true)
             | 'f' -> literal "false" (JsonBool false)
             | 'n' -> literal "null" JsonNull
@@ -431,7 +493,10 @@ module Canonical =
             else
                 fail ("expected '" + text + "'")
 
-        and parseObject () =
+        and parseObject (depth: int) =
+            if depth >= maxDepth then
+                fail ("nesting depth exceeds maximum of " + string maxDepth)
+
             expect '{'
             let fields = ResizeArray<string * JsonValue>()
             skipWs ()
@@ -445,7 +510,7 @@ module Canonical =
                     skipWs ()
                     let key = parseString ()
                     expect ':'
-                    let v = parseValue ()
+                    let v = parseValue (depth + 1)
                     fields.Add(key, v)
                     skipWs ()
 
@@ -457,7 +522,10 @@ module Canonical =
 
             JsonObject(List.ofSeq fields)
 
-        and parseArray () =
+        and parseArray (depth: int) =
+            if depth >= maxDepth then
+                fail ("nesting depth exceeds maximum of " + string maxDepth)
+
             expect '['
             let items = ResizeArray<JsonValue>()
             skipWs ()
@@ -468,7 +536,7 @@ module Canonical =
                 let mutable go = true
 
                 while go do
-                    items.Add(parseValue ())
+                    items.Add(parseValue (depth + 1))
                     skipWs ()
 
                     if peek () = ',' then
@@ -480,7 +548,7 @@ module Canonical =
             JsonArray(List.ofSeq items)
 
         try
-            let v = parseValue ()
+            let v = parseValue 0
             skipWs ()
 
             if i <> n then
@@ -576,80 +644,102 @@ module Minting =
             + path
             + "' — an unpaired surrogate has no bytes to hash"
 
-    /// Is this integer token exactly representable as a double?
+    /// Is this integer or fixed-decimal token within the IEEE-754 binary64
+    /// safe-integer domain (`±(2^53 - 1)`, i.e. `±9007199254740991`, matching
+    /// ECMAScript `Number.isSafeInteger`)?
     ///
-    /// Judged on the TOKEN rather than on the parsed value: 2^53 + 1 rounds to 2^53, so
-    /// a range check on the double would wrongly accept exactly the case that motivates
-    /// the rule. JSON forbids leading zeros, so for equal length a lexical comparison of
-    /// the digits IS the numeric order.
-    let private integerTokenIsExact (token: string) : bool =
-        let digits = if token.StartsWith "-" then token.Substring 1 else token
+    /// Judged on the TOKEN as well as the parsed value: `9007199254740993` and
+    /// `9007199254740993.0` both round to `9007199254740992` (`2^53`), where
+    /// consecutive integers cease to be distinct in binary64. JSON forbids leading
+    /// zeros, so for equal length a lexical comparison of the integer digits IS the
+    /// numeric order.
+    let private fixedNumberIsSafe (value: float) (token: string) : bool =
+        let unsigned = if token.StartsWith "-" then token.Substring 1 else token
 
-        digits.Length < 16
-        || (digits.Length = 16
-            && System.String.CompareOrdinal(digits, "9007199254740992") <= 0)
+        let intPart =
+            match unsigned.IndexOf '.' with
+            | -1 -> unsigned
+            | dot -> unsigned.Substring(0, dot)
+
+        let digitsSafe =
+            intPart.Length < 16
+            || (intPart.Length = 16
+                && System.String.CompareOrdinal(intPart, "9007199254740991") <= 0)
+
+        digitsSafe && abs value <= 9007199254740991.0
 
     /// Walk the value, refusing anything outside the rule's domain. The first refusal
     /// wins, and it names its path — a submitter debugging a hash disagreement needs to
     /// know WHERE, not only that.
-    let rec private firstDomainRefusal (path: string) (v: JsonValue) : MintRefusal option =
+    let rec private firstDomainRefusal (depth: int) (path: string) (v: JsonValue) : MintRefusal option =
         let at (segment: string) = path + "/" + segment
 
-        match v with
-        | JsonNull
-        | JsonBool _ -> None
-        | JsonString s ->
-            if Canonical.isWellFormedUnicode s then
-                None
-            else
-                Some(IllFormedUnicode path)
-        | JsonNumber(_, token) ->
-            let isInteger = not (token.Contains "." || token.Contains "e" || token.Contains "E")
+        if depth > Canonical.maxDepth then
+            Some(NotJson("nesting depth exceeds maximum of " + string Canonical.maxDepth))
+        else
+            match v with
+            | JsonNull
+            | JsonBool _ -> None
+            | JsonString s ->
+                if Canonical.isWellFormedUnicode s then
+                    None
+                else
+                    Some(IllFormedUnicode path)
+            | JsonNumber(value, token) ->
+                if System.Double.IsNaN value || System.Double.IsInfinity value then
+                    Some(NumberNotRepresentable(path, token))
+                else
+                    let hasExponent = token.Contains "e" || token.Contains "E"
 
-            if isInteger && not (integerTokenIsExact token) then
-                Some(NumberNotRepresentable(path, token))
-            else
-                None
-        | JsonArray items ->
-            items
-            |> List.mapi (fun i item -> i, item)
-            |> List.tryPick (fun (i, item) -> firstDomainRefusal (at (string i)) item)
-        | JsonObject fields ->
-            let duplicate =
-                fields
-                |> List.map fst
-                |> List.countBy id
-                |> List.tryFind (fun (_, count) -> count > 1)
-                |> Option.map (fun (name, _) -> DuplicateMembers((if path = "" then "/" else path), name))
+                    if not hasExponent && not (fixedNumberIsSafe value token) then
+                        Some(NumberNotRepresentable(path, token))
+                    else
+                        None
+            | JsonArray items ->
+                items
+                |> List.mapi (fun i item -> i, item)
+                |> List.tryPick (fun (i, item) -> firstDomainRefusal (depth + 1) (at (string i)) item)
+            | JsonObject fields ->
+                let duplicate =
+                    fields
+                    |> List.map fst
+                    |> List.countBy id
+                    |> List.tryFind (fun (_, count) -> count > 1)
+                    |> Option.map (fun (name, _) -> DuplicateMembers((if path = "" then "/" else path), name))
 
-            let illFormedKey =
-                fields
-                |> List.map fst
-                |> List.tryFind (Canonical.isWellFormedUnicode >> not)
-                |> Option.map (fun _ -> IllFormedUnicode(if path = "" then "/" else path))
+                let illFormedKey =
+                    fields
+                    |> List.map fst
+                    |> List.tryFind (Canonical.isWellFormedUnicode >> not)
+                    |> Option.map (fun _ -> IllFormedUnicode(if path = "" then "/" else path))
 
-            match duplicate, illFormedKey with
-            | Some d, _ -> Some d
-            | _, Some k -> Some k
-            | None, None -> fields |> List.tryPick (fun (k, child) -> firstDomainRefusal (at k) child)
+                match duplicate, illFormedKey with
+                | Some d, _ -> Some d
+                | _, Some k -> Some k
+                | None, None ->
+                    fields
+                    |> List.tryPick (fun (k, child) -> firstDomainRefusal (depth + 1) (at k) child)
 
     /// Serialise a value under the rule: every object sorted, arrays untouched.
     ///
     /// Keys sort by UTF-16 CODE UNIT (`CompareOrdinal`) — an implementation sorting by
     /// code point puts an astral-plane key after U+FFFD instead of before it and mints
     /// a different hash for the same specification.
-    let rec private canonicalOf (v: JsonValue) : string =
+    let rec private canonicalOf (depth: int) (v: JsonValue) : string =
+        if depth > Canonical.maxDepth then
+            invalidArg "v" ("nesting depth exceeds maximum of " + string Canonical.maxDepth)
+
         match v with
         | JsonNull -> "null"
         | JsonBool b -> (if b then "true" else "false")
         | JsonString s -> "\"" + Canonical.escape s + "\""
         | JsonNumber(value, _) -> Canonical.real value
-        | JsonArray items -> "[" + (items |> List.map canonicalOf |> String.concat ",") + "]"
+        | JsonArray items -> "[" + (items |> List.map (canonicalOf (depth + 1)) |> String.concat ",") + "]"
         | JsonObject fields ->
             "{"
             + (fields
                |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
-               |> List.map (fun (k, child) -> "\"" + Canonical.escape k + "\":" + canonicalOf child)
+               |> List.map (fun (k, child) -> "\"" + Canonical.escape k + "\":" + canonicalOf (depth + 1) child)
                |> String.concat ",")
             + "}"
 
@@ -660,9 +750,9 @@ module Minting =
         match Canonical.parse rendered with
         | Error detail -> Error(NotJson detail)
         | Ok parsed ->
-            match firstDomainRefusal "" parsed with
+            match firstDomainRefusal 0 "" parsed with
             | Some refusal -> Error refusal
-            | None -> Ok(canonicalOf parsed)
+            | None -> Ok(canonicalOf 0 parsed)
 
     /// Mint a spec hash from a rendering.
     let mint (rendered: string) : Result<string, MintRefusal> =

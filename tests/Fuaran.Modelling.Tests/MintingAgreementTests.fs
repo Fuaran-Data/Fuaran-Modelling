@@ -369,8 +369,6 @@ let private acceptedStrings =
       "\"\\ud83d\\ude00\"", pair
       "\"x\\ud800y\"", "x" + hi + "y"
       "\"\\udc00\"", lo
-      // A raw control character inside a string is ACCEPTED, not refused.
-      "\"a" + ch 1 + "b\tc\nd\"", "a" + ch 1 + "b\tc\nd"
       "\"caf" + ch 0xe9 + "\"", "caf" + ch 0xe9 ]
 
 /// The reader's refusals: input, and the exact message with its offset.
@@ -424,6 +422,104 @@ let canonicalStringTests =
                       (Ok(JsonString input))
                       "the reader inverts the writer"
               } ]
+
+[<Tests>]
+let strictBoundaryTests =
+    testList
+        "Canonical / Phase 70 strict RFC 8259, ±2^53-1, depth, and refusal boundaries"
+        [ test "safe-integer boundary: ±9007199254740991 accepted; ±9007199254740992 and 9007199254740993.0 refused" {
+              let accepted = """{"max":9007199254740991,"min":-9007199254740991}"""
+              Expect.isOk (Minting.mint accepted) "±(2^53 - 1) must be accepted"
+
+              Expect.equal
+                  (Minting.canonicalise accepted)
+                  (Ok """{"max":9007199254740991,"min":-9007199254740991}""")
+                  "canonical form preserves ±(2^53 - 1)"
+
+              for bad in
+                  [ """{"n":9007199254740992}"""
+                    """{"n":-9007199254740992}"""
+                    """{"n":9007199254740993.0}"""
+                    """{"n":9007199254740992.0}""" ] do
+                  match Minting.mint bad with
+                  | Error(Minting.NumberNotRepresentable _) -> ()
+                  | other -> failtestf "expected NumberNotRepresentable for %s, got %A" bad other
+          }
+
+          test "strict RFC 8259 number syntax rejects leading zeros, trailing dot, and leading dot" {
+              for bad in [ "01"; "-01"; "00"; "1."; "-1."; "-.5"; ".5"; "1e"; "1e+"; "1e-"; "-" ] do
+                  Expect.isError (Canonical.parse bad) ("RFC 8259 must reject " + bad)
+          }
+
+          test "strict RFC 8259 string syntax rejects every raw C0 control character U+0000..U+001F" {
+              for code in 0x00..0x1f do
+                  let doc = "\"a" + ch code + "b\""
+                  Expect.isError (Canonical.parse doc) (sprintf "raw control char 0x%02x must be rejected" code)
+          }
+
+          test "int64 text rejects -0 and leading zeros while accepting +0" {
+              Expect.equal (Canonical.tryParseInt64Text "+0") (Ok 0L) "+0 is canonical zero"
+              Expect.equal (Canonical.tryParseInt64Text "+1") (Ok 1L) "+1 accepted"
+              Expect.equal (Canonical.tryParseInt64Text "-1") (Ok -1L) "-1 accepted"
+              Expect.isError (Canonical.tryParseInt64Text "-0") "-0 must be rejected"
+              Expect.isError (Canonical.tryParseInt64Text "+00") "+00 must be rejected"
+              Expect.isError (Canonical.tryParseInt64Text "+01") "+01 must be rejected"
+              Expect.isError (Canonical.tryParseInt64Text "-01") "-01 must be rejected"
+          }
+
+          test "nesting depth cap: 64 levels accepted; 65 and 2000 levels return typed refusal with no stack overflow" {
+              let nestedArray depth =
+                  System.String('[', depth) + "0" + System.String(']', depth)
+
+              let nestedObj depth =
+                  String.replicate depth "{\"a\":" + "0" + System.String('}', depth)
+
+              Expect.isOk (Canonical.parse (nestedArray 64)) "64-level array accepted"
+              Expect.isOk (Minting.mint (nestedArray 64)) "64-level array minted"
+              Expect.isError (Canonical.parse (nestedArray 65)) "65-level array refused"
+              Expect.isError (Canonical.parse (nestedObj 65)) "65-level object refused"
+              Expect.isError (Canonical.parse (nestedArray 2000)) "2000-level array returns Error, no StackOverflow"
+              Expect.isError (Canonical.parse (nestedObj 2000)) "2000-level object returns Error, no StackOverflow"
+
+              match Minting.mint (nestedArray 2000) with
+              | Error(Minting.NotJson _) -> ()
+              | other -> failtestf "expected NotJson for 2000-level array, got %A" other
+          }
+
+          test "Canonical.tryRender and Codec.tryRender bound depth and guard non-finite floats" {
+              let rec deepDoc n =
+                  if n = 0 then DInt 0 else DList [ deepDoc (n - 1) ]
+
+              Expect.isOk (Canonical.tryRender (deepDoc 64)) "64-level Doc renders"
+              Expect.isError (Canonical.tryRender (deepDoc 65)) "65-level Doc returns Error"
+              Expect.isError (Canonical.tryRender (deepDoc 2000)) "2000-level Doc returns Error, no StackOverflow"
+
+              Expect.throwsT<System.ArgumentException>
+                  (fun () -> Canonical.render (deepDoc 65) |> ignore)
+                  "render throws ArgumentException"
+
+              for badFloat in [ nan; infinity; -infinity ] do
+                  let doc = RefusalDoc(BudgetDenied(badFloat, 1.0, "usd"))
+                  Expect.isError (Codec.tryRender doc) "Codec.tryRender refuses non-finite float"
+
+                  Expect.throwsT<System.ArgumentException>
+                      (fun () -> Codec.render doc |> ignore)
+                      "Codec.render throws on non-finite float"
+          }
+
+          test "fitOutcome.refusal restricts refusal class to providerRefused" {
+              let v =
+                  (SpecCorpus.manifest ()).Vectors
+                  |> List.find (fun v -> v.Id = "fit-outcome/reject-refusal-wrong-class")
+
+              match Codec.read (SpecCorpus.load v) with
+              | Error refusal ->
+                  Expect.equal
+                      refusal.RejectClass
+                      RejectClass.outcomeRefusalMismatch
+                      "non-providerRefused on fitOutcome.refusal must fail as outcome-refusal-mismatch"
+              | Ok doc -> failtestf "expected refusal, got %A" doc
+          } ]
 
 // ============================================================================
 //  A repeatable timing harness for the two hot string paths. It measures only when

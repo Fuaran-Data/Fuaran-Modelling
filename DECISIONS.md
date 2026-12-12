@@ -1997,3 +1997,39 @@ differ or object shapes are dropped.
 In the types the change is breaking: `GrantBreach` gains `NotDelegable`, `Rejection` gains `MalformedGrant`,
 `GrantRefusal` gains `InvalidBudget` and `InvalidExpiry`, and `Grants.record` / `Grants.admit` /
 `Session.submitGoverned` tighten admission rules. The seam tag stays at `1.6`.
+
+## D59 — Align `canonical-json-sha256-v1` (`±2^53 - 1`), strict RFC 8259 parsing, 64-level depth cap, and `fitOutcome.refusal` rules
+
+Phase 70 closes cross-host `canonical-json-sha256-v1` divergence and tightens wire parsing, rendering,
+and refusal validation across `fuaran-model-execution-spec` and `Fuaran-Modelling`.
+
+**Safe-integer domain aligned at `±(2^53 - 1)` (`±9007199254740991`).** Previously `Canonical.fs`
+accepted `±9007199254740992` (`±2^53`) and any fixed-decimal literal such as `9007199254740993.0`,
+while `emit.mjs` used ECMAScript `Number.isSafeInteger` (`±(2^53 - 1)`). `Minting.firstDomainRefusal`
+now rejects any non-exponent integer or fixed-decimal literal whose integer digits or magnitude exceed
+`9007199254740991` (`NumberNotRepresentable`), matching `emit.mjs` on `±9007199254740991` (accept),
+`±9007199254740992` (reject), and `9007199254740993.0` (reject), while preserving scientific-notation
+reals such as `1e21` and `1.5e300`.
+
+**Strict RFC 8259 parsing and canonical `int64` strings.** `Canonical.parse` now rejects unescaped C0
+control characters (`U+0000..U+001F`) inside strings (RFC 8259 §7) and enforces strict RFC 8259 §6
+number grammar (rejecting leading zeros such as `01`/`-01`, trailing decimal points such as `1.`,
+leading decimal points such as `-.5`, and empty exponents). `common.schema.json` (`^(\+0|[+-][1-9][0-9]*)$`)
+and `Canonical.tryParseInt64Text` reject `"-0"` and leading zeros while accepting `"+0"`.
+
+**Normative 64-level nesting depth cap and non-finite float guards.** `MODEL_EXECUTION_WIRE.md` (§3.1
+rule 14, §4.5), `emit.mjs`, `validate.mjs`, and `Canonical.fs` (`Canonical.maxDepth = 64`) bound JSON
+container nesting at 64 levels. Deeper inputs (e.g. 2,000 levels) return a typed refusal (`Error` /
+`Minting.NotJson`) instead of `StackOverflowException`. `Canonical.tryRender` and `Codec.tryRender`
+provide `Result`-returning rendering that refuses nesting deeper than 64 levels or non-finite `DReal`
+values (`NaN`, `±Infinity`), while `Canonical.render` and `Codec.render` delegate to `tryRender` and
+raise `ArgumentException` rather than emitting non-finite JSON or overflowing the stack.
+
+**`fitOutcome.refusal` restricted to `providerRefused`.** Per §5.4 and §7.9, `emit.mjs`, `validate.mjs`,
+`Codec.validateOutcomeRefusalRaw`, and `Codec.validateOutcome` reject any `fitOutcome.refusal` whose
+class is not `providerRefused` with `outcome-refusal-mismatch`, pinned by the new corpus vector
+`fit-outcome/reject-refusal-wrong-class.json` alongside `spec-hash/safe-integer-boundary.json`.
+
+In the types and behaviour the change is breaking: `Canonical.parse`, `Canonical.tryParseInt64Text`,
+`Minting.mint`/`canonicalise`, and `Codec.read`/`validateOutcome` tighten acceptance rules on non-RFC-8259
+inputs, `±2^53`, `"-0"`, depth > 64, and non-`providerRefused` outcome refusals. The seam tag stays at `1.6`.

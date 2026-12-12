@@ -3,13 +3,13 @@
     <!-- One property for the Fuaran.Core.* family: the four packages below move as one version,
          and a pin that names it once cannot leave one of them behind. The version is a tagged,
          published release, so every package here restores from nuget.org and nowhere else. -->
-    <FuaranCoreVersion>0.46.0</FuaranCoreVersion>
+    <FuaranCoreVersion>0.47.1</FuaranCoreVersion>
     <!-- One property for the Fuaran.Compute.* family, the second producing repository this
-         repository pins (D45). 0.50.1 is built on Fuaran.Core 0.46.0, the line above, so the
+         repository pins (D45). 0.51.0 is built on Fuaran.Core 0.47.1, the line above, so the
          two families resolve one Core. A raise here moves FuaranCoreVersion to the Core line
          the new Compute names, in one change. Only Fuaran.Modelling.Compute references these
          packages. -->
-    <FuaranComputeVersion>0.50.1</FuaranComputeVersion>
+    <FuaranComputeVersion>0.51.0</FuaranComputeVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Fuaran.Modelling is FSharp.Core-only at runtime beyond the Fuaran.Core.* substrate;

@@ -194,11 +194,32 @@ module Query =
 [<RequireQualifiedAccess>]
 module Reducer =
 
-    let private addState (s: SpecState) (e: Exploration) : Exploration =
+    let private snoc (appendReverse: bool) (x: 'a) (xs: 'a list) : 'a list =
+        if appendReverse then x :: xs else xs @ [ x ]
+
+    let private addState (appendReverse: bool) (s: SpecState) (e: Exploration) : Exploration =
         { e with
             States = Map.add s.Id s e.States
-            Order = e.Order @ [ s.Id ]
+            Order = snoc appendReverse s.Id e.Order
             Head = Some s.Id }
+
+    let private currentVerdictOf (appendReverse: bool) (s: SpecState) : CurationVerdict option =
+        if appendReverse then
+            match s.Curations with
+            | latest :: _ -> Some latest.Verdict
+            | [] -> None
+        else
+            Query.currentVerdict s
+
+    let private criterionKillOf (appendReverse: bool) (s: SpecState) : CriterionKillGrounds option =
+        if appendReverse then
+            s.Curations
+            |> List.tryPick (fun c ->
+                match c.Verdict with
+                | KillByCriterion g -> Some g
+                | _ -> None)
+        else
+            Query.criterionKill s
 
     /// The state must exist AND be extendable by this move: a killed branch is a decision, and
     /// silently growing one would erase it.
@@ -207,6 +228,7 @@ module Reducer =
     /// (D51): the child id the re-entry names, made with the op its move kind names, for the
     /// criterion that killed it. Anything else into it is `KilledByCriterion`.
     let private requireLive
+        (appendReverse: bool)
         (id: StateId)
         (child: StateId)
         (move: MoveKind)
@@ -214,9 +236,9 @@ module Reducer =
         : Result<SpecState, Rejection> =
         match Map.tryFind id e.States with
         | None -> Error(UnknownState id)
-        | Some s when Query.currentVerdict s = Some Kill -> Error(KilledState id)
+        | Some s when currentVerdictOf appendReverse s = Some Kill -> Error(KilledState id)
         | Some s ->
-            match Query.criterionKill s with
+            match criterionKillOf appendReverse s with
             | None -> Ok s
             | Some k when
                 Query.reentries s
@@ -228,8 +250,14 @@ module Reducer =
     /// What the fold refuses about a curation, beyond the state existing (D51): a `Keep` of a
     /// branch a hard criterion killed, a re-entry whose criterion is not the one that killed the
     /// branch, and a re-entry naming a child id already taken.
-    let private prunable (st: SpecState) (verdict: CurationVerdict) (e: Exploration) : Rejection option =
-        let killedBy = Query.criterionKill st |> Option.map (fun k -> k.CriterionId)
+    let private prunable
+        (appendReverse: bool)
+        (st: SpecState)
+        (verdict: CurationVerdict)
+        (e: Exploration)
+        : Rejection option =
+        let killedBy =
+            criterionKillOf appendReverse st |> Option.map (fun k -> k.CriterionId)
 
         match verdict, killedBy with
         | Keep, Some criterion -> Some(KilledByCriterion(st.Id, criterion))
@@ -248,8 +276,27 @@ module Reducer =
         | Some _ -> Ok()
         | None -> Error NotSeeded
 
+    let private reverseLists (e: Exploration) : Exploration =
+        { e with
+            Order = List.rev e.Order
+            Replays = List.rev e.Replays
+            Criteria = List.rev e.Criteria
+            States =
+                e.States
+                |> Map.map (fun _ st ->
+                    { st with
+                        Curations = List.rev st.Curations
+                        Outcomes = List.rev st.Outcomes
+                        Divergences = List.rev st.Divergences
+                        Assents = List.rev st.Assents
+                        Outputs = List.rev st.Outputs }) }
+
     /// Apply one op. Total: every failure is a typed `Rejection`.
-    let rec apply (op: ExplorationOp) (e: Exploration) : Result<Exploration, Rejection> =
+    let rec private applyCore
+        (appendReverse: bool)
+        (op: ExplorationOp)
+        (e: Exploration)
+        : Result<Exploration, Rejection> =
         match op with
         | Seed s ->
             match e.Root with
@@ -268,13 +315,13 @@ module Reducer =
                       Outputs = [] }
 
                 Ok
-                    { addState st e with
+                    { addState appendReverse st e with
                         Root = Some s.StateId }
 
         | Fork f ->
             requireSeeded e
             |> Result.bind (fun () -> requireFresh f.StateId e)
-            |> Result.bind (fun () -> requireLive f.From f.StateId ForkMove e)
+            |> Result.bind (fun () -> requireLive appendReverse f.From f.StateId ForkMove e)
             |> Result.map (fun _ ->
                 let st =
                     { Id = f.StateId
@@ -288,7 +335,7 @@ module Reducer =
                       Assents = []
                       Outputs = [] }
 
-                addState st e)
+                addState appendReverse st e)
 
         | ReturnTo r ->
             requireSeeded e
@@ -305,7 +352,7 @@ module Reducer =
                 match Map.tryFind c.Source e.States with
                 | None -> Error(UnknownState c.Source)
                 | Some _ -> Ok())
-            |> Result.bind (fun () -> requireLive c.Onto c.StateId CherryPickMove e)
+            |> Result.bind (fun () -> requireLive appendReverse c.Onto c.StateId CherryPickMove e)
             |> Result.map (fun _ ->
                 let st =
                     { Id = c.StateId
@@ -319,7 +366,7 @@ module Reducer =
                       Assents = []
                       Outputs = [] }
 
-                addState st e)
+                addState appendReverse st e)
 
         // Two checks belong to the recorded pruning (D51), and both are about the record's own
         // shape, so both replay on every line that carries the state. A criterion kill stands,
@@ -330,12 +377,12 @@ module Reducer =
             match Map.tryFind c.StateId e.States with
             | None -> Error(UnknownState c.StateId)
             | Some st ->
-                match prunable st c.Record.Verdict e with
+                match prunable appendReverse st c.Record.Verdict e with
                 | Some refusal -> Error refusal
                 | None ->
                     let st' =
                         { st with
-                            Curations = st.Curations @ [ c.Record ] }
+                            Curations = snoc appendReverse c.Record st.Curations }
 
                     Ok
                         { e with
@@ -350,7 +397,7 @@ module Reducer =
                 else
                     let st' =
                         { st with
-                            Outcomes = st.Outcomes @ [ a.Snapshot ] }
+                            Outcomes = snoc appendReverse a.Snapshot st.Outcomes }
 
                     Ok
                         { e with
@@ -372,7 +419,7 @@ module Reducer =
             | Some st ->
                 let st' =
                     { st with
-                        Divergences = st.Divergences @ [ d.Declaration ] }
+                        Divergences = snoc appendReverse d.Declaration st.Divergences }
 
                 Ok
                     { e with
@@ -400,7 +447,7 @@ module Reducer =
             | Some st ->
                 let st' =
                     { st with
-                        Assents = st.Assents @ [ a.Record ] }
+                        Assents = snoc appendReverse a.Record st.Assents }
 
                 Ok
                     { e with
@@ -440,7 +487,7 @@ module Reducer =
                     Error(IncompleteReplay receipt.ReplayId))
             |> Result.map (fun () ->
                 { e with
-                    Replays = e.Replays @ [ receipt ] })
+                    Replays = snoc appendReverse receipt e.Replays })
 
         // A registration is appended, never replaced (D46): the log is how a reader tells which
         // set judged which branch once the rules have moved. The fold checks the one thing it can
@@ -459,7 +506,7 @@ module Reducer =
                     Error(CriteriaHashMismatch(r.Registration.Hash, minted)))
             |> Result.map (fun () ->
                 { e with
-                    Criteria = e.Criteria @ [ r.Registration ] })
+                    Criteria = snoc appendReverse r.Registration e.Criteria })
 
         // An output record joins a fit the state already carries, under that fit's own key, and
         // once (D46). It is on the state's line, after the annotation it reads, so both checks
@@ -481,7 +528,7 @@ module Reducer =
                                 Map.add
                                     st.Id
                                     { st with
-                                        Outputs = st.Outputs @ [ s.Record ] }
+                                        Outputs = snoc appendReverse s.Record st.Outputs }
                                     e.States }
 
         | Propose p ->
@@ -492,7 +539,7 @@ module Reducer =
             else
                 requireSeeded e
                 |> Result.bind (fun () -> requireFresh pr.ProposedId e)
-                |> Result.bind (fun () -> requireLive pr.From pr.ProposedId ForkMove e)
+                |> Result.bind (fun () -> requireLive appendReverse pr.From pr.ProposedId ForkMove e)
                 |> Result.map (fun _ ->
                     { e with
                         Proposals = Map.add pr.ProposalId pr e.Proposals })
@@ -512,7 +559,7 @@ module Reducer =
                     | Declined _ -> Ok recorded
                     | Accepted ->
                         requireFresh pr.ProposedId recorded
-                        |> Result.bind (fun () -> requireLive pr.From pr.ProposedId ForkMove recorded)
+                        |> Result.bind (fun () -> requireLive appendReverse pr.From pr.ProposedId ForkMove recorded)
                         |> Result.map (fun _ ->
                             let st =
                                 { Id = pr.ProposedId
@@ -526,7 +573,7 @@ module Reducer =
                                   Assents = []
                                   Outputs = [] }
 
-                            addState st recorded)
+                            addState appendReverse st recorded)
 
         // A re-score is explicit (D53): it follows a record the fit already carries, says why, and
         // is appended beside it, so the earlier card stays and keeps naming the routine versions
@@ -548,7 +595,7 @@ module Reducer =
                                     Map.add
                                         st.Id
                                         { st with
-                                            Outputs = st.Outputs @ [ s.Record ] }
+                                            Outputs = snoc appendReverse s.Record st.Outputs }
                                         e.States }
                     | _ -> Error(UnreasonedRescore(s.StateId, key))
 
@@ -579,18 +626,21 @@ module Reducer =
         | Answer a -> Decisions.answer a.Answer e
         | Under u ->
             Grants.admit u e
-            |> Result.bind (fun () -> apply u.Op e)
+            |> Result.bind (fun () -> applyCore appendReverse u.Op e)
             |> Result.map (Grants.attribute u)
+
+    /// Apply one op. Total: every failure is a typed `Rejection`.
+    let apply (op: ExplorationOp) (e: Exploration) : Result<Exploration, Rejection> = applyCore false op e
 
     /// Fold a whole op sequence. Stops at the first rejection, naming its 0-based index —
     /// a partial fold with no position is not a diagnosis.
     let applyAll (ops: ExplorationOp list) (e: Exploration) : Result<Exploration, int * Rejection> =
         let rec go i st =
             function
-            | [] -> Ok st
+            | [] -> Ok(reverseLists st)
             | op :: rest ->
-                match apply op st with
+                match applyCore true op st with
                 | Ok st' -> go (i + 1) st' rest
                 | Error r -> Error(i, r)
 
-        go 0 e ops
+        go 0 (reverseLists e) ops

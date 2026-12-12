@@ -611,22 +611,25 @@ module Session =
             |> Map.toList
             |> List.map fst
             |> List.filter (fun id -> indeg[id] = 0)
-            |> List.sortBy rank
+            |> List.map rank
+            |> Set.ofList
 
         let result = ResizeArray<DagNode<ExplorationOp>>()
 
-        while not (List.isEmpty ready) do
-            let id = List.head ready
-            ready <- List.tail ready
+        while not (Set.isEmpty ready) do
+            let elem = Set.minElement ready
+            let _, id = elem
+            ready <- Set.remove elem ready
             result.Add(Map.find id nodes)
 
             match Map.tryFind id children with
             | Some kids ->
                 for k in kids do
-                    indeg <- Map.add k (indeg[k] - 1) indeg
+                    let next = indeg[k] - 1
+                    indeg <- Map.add k next indeg
 
-                    if indeg[k] = 0 then
-                        ready <- (k :: ready) |> List.sortBy rank
+                    if next = 0 then
+                        ready <- Set.add (rank k) ready
             | None -> ()
 
         List.ofSeq result

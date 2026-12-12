@@ -202,6 +202,73 @@ let evaluationTests =
                   (Criteria.hardFailures (Criteria.evaluate Criteria.noBaselines set (reads -1.0)))
                   [ "h" ]
                   "h alone"
+          }
+
+          test "evaluateOne returns Unevaluated on Scalar nan and empty Ordering without throwing" {
+              let cSign = criterion "nan-sign" (Sign Positive) Hard
+              let rowNan = Criteria.evaluateOne Criteria.noBaselines (reads nan) cSign
+              Expect.isTrue (isUnevaluated rowNan.Verdict) "Scalar nan is Unevaluated, not Fail"
+              Expect.isNone rowNan.Margin "no NaN margin"
+
+              let cEmptyOrd = criterion "empty-ord" (Ordering []) Hard
+              let rowEmpty = Criteria.evaluateOne Criteria.noBaselines (reads 1.0) cEmptyOrd
+              Expect.isTrue (isUnevaluated rowEmpty.Verdict) "empty Ordering is Unevaluated, does not throw"
+
+              let cSingleOrd = criterion "single-ord" (Ordering [ "only" ]) Hard
+              let rowSingle = Criteria.evaluateOne Criteria.noBaselines (reads 1.0) cSingleOrd
+              Expect.isTrue (isUnevaluated rowSingle.Verdict) "single-scope Ordering is Unevaluated"
+
+              let snapInv =
+                  { Quantities =
+                      [ { Name = "elasticity"
+                          Scope = ""
+                          Unit = None
+                          Value = Interval(2.0, 1.0)
+                          Routine = None } ] }
+
+              let rowInv = Criteria.evaluateOne Criteria.noBaselines snapInv cSign
+              Expect.isTrue (isUnevaluated rowInv.Verdict) "inverted Interval is Unevaluated"
+          }
+
+          test "evaluateOneUnder refuses Stability against a baseline computed by an unvalidated routine" {
+              let unvalRoutine: RoutineRef =
+                  { Id = "decomp"
+                    Version = "1.0"
+                    DefinitionHash = "sha256:def1" }
+
+              let valRoutine: RoutineRef =
+                  { Id = "decomp"
+                    Version = "2.0"
+                    DefinitionHash = "sha256:def2" }
+
+              let standing (r: RoutineRef) =
+                  if r = valRoutine then Some RoutineValidated
+                  elif r = unvalRoutine then Some RoutineRegistered
+                  else None
+
+              let snap =
+                  { Quantities =
+                      [ { Name = "elasticity"
+                          Scope = ""
+                          Unit = None
+                          Value = Scalar 1.0
+                          Routine = Some valRoutine } ] }
+
+              let baseSnap =
+                  { Quantities =
+                      [ { Name = "elasticity"
+                          Scope = ""
+                          Unit = None
+                          Value = Scalar 1.0
+                          Routine = Some unvalRoutine } ] }
+
+              let baselines =
+                  { Criteria.noBaselines with
+                      Live = Some baseSnap }
+
+              let c = criterion "stab" (Stability(0.5, LiveModel)) Hard
+              let r = Criteria.evaluateOneUnder standing baselines snap c
+              Expect.isTrue (isUnevaluated r.Verdict) "unvalidated baseline routine makes Stability Unevaluated"
           } ]
 
 [<Tests>]

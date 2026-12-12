@@ -86,6 +86,7 @@ type Session =
 [<RequireQualifiedAccess>]
 module Session =
 
+    let private seedKey = "seed"
     let private stateKey (id: StateId) : string = "state:" + id
     let private proposalKey (id: ProposalId) : string = "proposal:" + id
     let private mandateKey (id: MandateId) : string = "mandate:" + id
@@ -140,13 +141,14 @@ module Session =
             match Map.tryFind r.ProposalId s.Record.Proposals with
             | Some pr -> mark (proposalKey pr.ProposalId)
             | None -> s.Cursor
-        // A mandate concerns the run (D52) and hangs where a registration does — unless it follows
+        // A mandate concerns the run (D52) and anchors to the seed root rather than `s.Cursor`
+        // so unrelated branch history is not pulled into line-local replay — unless it follows
         // a confirmation card's answer, which it then descends from, so every replay that sees the
         // grant sees the answer that allowed it.
         | Mandate m ->
             match m.Mandate.Terms with
             | Grant { Confirmation = Some card } -> mark (cardKey card)
-            | _ -> s.Cursor
+            | _ -> mark seedKey
         | Card c ->
             match c.Card.About with
             | Some id -> mark (stateKey id)
@@ -180,8 +182,8 @@ module Session =
         // line can still see where the idea came from.
         | CherryPick c ->
             let onto = anchorOf op s
-
-            [ onto; Map.tryFind (stateKey c.Source) s.Marks |> Option.defaultValue onto ]
+            let source = Map.tryFind (stateKey c.Source) s.Marks |> Option.defaultValue onto
+            if source = onto then [ onto ] else [ onto; source ]
         | Under u ->
             let inner = parentsOf u.Op s
 
@@ -203,7 +205,7 @@ module Session =
         (marks: Map<string, string>)
         : Map<string, string> =
         match op with
-        | Seed s -> Map.add (stateKey s.StateId) nodeId marks
+        | Seed s -> marks |> Map.add (stateKey s.StateId) nodeId |> Map.add seedKey nodeId
         | Fork f -> Map.add (stateKey f.StateId) nodeId marks
         | ReturnTo r -> Map.add (stateKey r.To) nodeId marks
         | CherryPick c -> Map.add (stateKey c.StateId) nodeId marks
@@ -245,7 +247,7 @@ module Session =
             let stream = OpStream.canonical hashFn witness
 
             let appended =
-                match parentsOf op s |> List.filter (fun p -> p <> "") with
+                match parentsOf op s |> List.filter (fun p -> p <> "") |> List.distinct with
                 | [] -> Dag.append stream actor op "" s.Dag
                 | parents -> Dag.appendOn stream actor op parents s.Dag
 
@@ -269,24 +271,26 @@ module Session =
             | Error fault -> invalidOp ("Session.submit: " + DagAppendFault.toString fault)
 
 
+    // Validating a routine is a person's act (D53): the op names the person, and the node's
+    // actor must be one. An agent submitting it is refused by name, whatever the op claims.
+    let rec private agentValidation (actor: Actor) (o: ExplorationOp) : RoutineRefusal option =
+        match o, actor with
+        | ValidateRoutine v, Agent(model, _, id) ->
+            Some(ValidationNotByPerson(v.Routine.Id, v.Routine.Version, "agent", id + " (" + model + ")"))
+        | Under u, _ -> agentValidation actor u.Op
+        | _ -> None
+
     /// Append one op. The fold runs FIRST: a refused op never reaches the history, so a
     /// stored node is by construction one that applied.
     let submit (hashFn: HashFn) (actor: Actor) (op: ExplorationOp) (s: Session) : Result<string * Session, Rejection> =
-        // Validating a routine is a person's act (D53): the op names the person, and the node's
-        // actor must be one. An agent submitting it is refused by name, whatever the op claims.
-        let rec agentValidation (o: ExplorationOp) =
-            match o, actor with
-            | ValidateRoutine v, Agent(model, _, id) ->
-                Some(ValidationNotByPerson(v.Routine.Id, v.Routine.Version, "agent", id + " (" + model + ")"))
-            | Under u, _ -> agentValidation u.Op
-            | _ -> None
-
-        match agentValidation op with
+        match agentValidation actor op with
         | Some refusal -> Error(RoutineRefused refusal)
         | None -> append hashFn actor op s
 
     /// Append one op through the policy gate. Default-deny: an unauthorised subject never
-    /// reaches the fold, so an unauthorised op leaves no trace at all.
+    /// reaches the fold, so an unauthorised op leaves no trace at all. Operations with dedicated
+    /// governed entry points (`Assent`, `Declare`, `Mandate`, `Under`) are refused here so callers
+    /// cannot bypass their additional gates.
     let submitGoverned
         (hashFn: HashFn)
         (policy: Policy)
@@ -295,9 +299,24 @@ module Session =
         (op: ExplorationOp)
         (s: Session)
         : Result<string * Session, SubmitFailure> =
-        match Policy.authoriseOp policy subject op with
-        | Error refusal -> Error(PolicyBlocked refusal)
-        | Ok() -> submit hashFn actor op s |> Result.mapError FoldRejected
+        let requireDedicated (path: string) =
+            Error(
+                PolicyBlocked
+                    { Subject = subject
+                      Attempted = Capability.encode (MayEmit(Op.kind op))
+                      Reason = "must be submitted through " + path + ", not Session.submitGoverned"
+                      Allowed = Policy.allowed subject policy }
+            )
+
+        match op with
+        | Assent _ -> requireDedicated "Session.submitAssent"
+        | Declare _ -> requireDedicated "Session.submitDeclaration"
+        | Mandate _ -> requireDedicated "Session.submitMandate"
+        | Under _ -> requireDedicated "Session.submitUnder"
+        | _ ->
+            match Policy.authoriseOp policy subject op with
+            | Error refusal -> Error(PolicyBlocked refusal)
+            | Ok() -> submit hashFn actor op s |> Result.mapError FoldRejected
 
     /// Record a run or a grant through the application's grant policy (D52). The policy is the
     /// application's; the floor is not, and the fold refuses a grant that crosses it whatever the
@@ -640,9 +659,13 @@ module Session =
                             match acc with
                             | Error e -> Error e
                             | Ok(marks, record) ->
-                                match Reducer.apply node.Op record with
-                                | Error r -> Error("node " + node.Id + ": " + Rejection.describe r)
-                                | Ok record' -> Ok(marksAfter node.Op node.Id record marks, record'))
+                                match agentValidation node.Actor node.Op with
+                                | Some refusal ->
+                                    Error("node " + node.Id + ": " + Rejection.describe (RoutineRefused refusal))
+                                | None ->
+                                    match Reducer.apply node.Op record with
+                                    | Error r -> Error("node " + node.Id + ": " + Rejection.describe r)
+                                    | Ok record' -> Ok(marksAfter node.Op node.Id record marks, record'))
                         (Ok(Map.empty, Exploration.empty))
 
                 folded

@@ -388,23 +388,47 @@ module Selection =
         match decl.TieBreak, members with
         | None, _
         | _, [] -> None
+        | Some(Lexicographic []), _ -> None
         | Some(Lexicographic axes), _ ->
             let scored = members |> List.map (fun m -> m.State, axes |> List.map (valueOn m))
 
-            if scored |> List.forall (fun (_, xs) -> xs |> List.forall Option.isSome) then
+            if
+                scored
+                |> List.forall (fun (_, xs) ->
+                    xs
+                    |> List.forall (function
+                        | Some v -> finite v
+                        | None -> false))
+            then
                 unique (scored |> List.map (fun (id, xs) -> id, xs |> List.map Option.get))
             else
                 None
+        | Some(Weighted []), _ -> None
         | Some(Weighted weights), _ ->
-            let scored =
-                members
-                |> List.map (fun m ->
-                    m.State, weights |> List.map (fun (axis, w) -> valueOn m axis |> Option.map ((*) w)))
-
-            if scored |> List.forall (fun (_, xs) -> xs |> List.forall Option.isSome) then
-                unique (scored |> List.map (fun (id, xs) -> id, [ xs |> List.sumBy Option.get ]))
-            else
+            if weights |> List.exists (fun (_, w) -> not (finite w)) then
                 None
+            else
+                let scored =
+                    members
+                    |> List.map (fun m ->
+                        m.State, weights |> List.map (fun (axis, w) -> valueOn m axis |> Option.map ((*) w)))
+
+                if
+                    scored
+                    |> List.forall (fun (_, xs) ->
+                        xs
+                        |> List.forall (function
+                            | Some v -> finite v
+                            | None -> false))
+                then
+                    let totals = scored |> List.map (fun (id, xs) -> id, xs |> List.sumBy Option.get)
+
+                    if totals |> List.forall (fun (_, total) -> finite total) then
+                        unique (totals |> List.map (fun (id, total) -> id, [ total ]))
+                    else
+                        None
+                else
+                    None
 
     let private frontUnder (e: Exploration) (decl: FrontDeclaration) (v: View) : Front =
         let read' = eligible e decl v

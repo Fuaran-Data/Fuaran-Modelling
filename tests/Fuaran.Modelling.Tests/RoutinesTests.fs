@@ -262,6 +262,73 @@ let registerTests =
                   "status as of"
 
               Expect.equal (Routines.status v1 e.Routines) (Some RoutineRetired) "status now"
+          }
+
+          test "blank actor, blank quantity, and non-monotonic transition timestamps are refused" {
+              let blankActorReg =
+                  { registrationOf v1 None with
+                      RegisteredBy = "  " }
+
+              match Routines.register blankActorReg Routines.empty with
+              | Error(MalformedRoutine _) -> ()
+              | other -> failtestf "blank RegisteredBy should be refused: %A" other
+
+              let blankQtyReg =
+                  { registrationOf v1 None with
+                      Outputs = [ { Quantity = " "; Unit = None } ] }
+
+              match Routines.register blankQtyReg Routines.empty with
+              | Error(MalformedRoutine _) -> ()
+              | other -> failtestf "blank output quantity should be refused: %A" other
+
+              let book =
+                  Routines.empty
+                  |> fun b ->
+                      match Routines.register (registrationOf v1 None) b with
+                      | Ok b' -> b'
+                      | Error e -> failtestf "register: %A" e
+                  |> fun b ->
+                      match Routines.recordRun (passingRun v1) b with
+                      | Ok b' -> b'
+                      | Error e -> failtestf "recordRun: %A" e
+
+              match
+                  Routines.validate v1 (passingRun v1).VectorSetHash (PersonActor " ") "2026-01-02T00:00:00Z" "ok" book
+              with
+              | Error(MalformedRoutine _) -> ()
+              | other -> failtestf "blank validator actor should be refused: %A" other
+
+              // Timestamp earlier than RegisteredAt (2026-01-01T00:00:00Z) must be refused.
+              match
+                  Routines.validate
+                      v1
+                      (passingRun v1).VectorSetHash
+                      (PersonActor "curator")
+                      "2025-12-31T23:59:59Z"
+                      "ok"
+                      book
+              with
+              | Error(MalformedRoutine _) -> ()
+              | other -> failtestf "non-monotonic validation timestamp should be refused: %A" other
+
+              // Fractional-second UTC timestamp comparisons in statusAt.
+              let bookVal =
+                  match
+                      Routines.validate
+                          v1
+                          (passingRun v1).VectorSetHash
+                          (PersonActor "curator")
+                          "2026-01-02T00:00:00Z"
+                          "ok"
+                          book
+                  with
+                  | Ok b' -> b'
+                  | Error e -> failtestf "validate: %A" e
+
+              Expect.equal
+                  (Routines.statusAt "2026-01-02T00:00:00.500Z" v1 bookVal)
+                  (Some RoutineValidated)
+                  "fractional second after validation sees RoutineValidated"
           } ]
 
 [<Tests>]

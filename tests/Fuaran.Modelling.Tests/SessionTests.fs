@@ -176,4 +176,158 @@ let tests =
                       "h-b"
                       "carrying the source payload"
               | Error m -> failtestf "replay failed: %s" m
+          }
+
+          test "Session.ofJsonl rejects an Agent-authored ValidateRoutine node" {
+              let r: RoutineRef =
+                  { Id = "decomp"
+                    Version = "1.0"
+                    DefinitionHash = "sha256:def1" }
+
+              let reg: RoutineRegistration =
+                  { Routine = r
+                    Dialects = [ "test" ]
+                    Outputs = [ { Quantity = "lift"; Unit = None } ]
+                    Derivation = None
+                    Reason = "initial"
+                    RegisteredBy = "curator"
+                    RegisteredAt = "2026-01-01T00:00:00Z" }
+
+              let run: VectorRun =
+                  { Routine = r
+                    VectorSetHash = "sha256:vs1"
+                    Results =
+                      [ { Vector = "v1"
+                          Passed = true
+                          Detail = "ok" } ]
+                    RunBy = "curator"
+                    RunAt = "2026-01-02T00:00:00Z" }
+
+              let valOp =
+                  ValidateRoutine
+                      { Routine = r
+                        VectorSetHash = "sha256:vs1"
+                        AcceptedBy = PersonActor "curator"
+                        AcceptedAt = "2026-01-03T00:00:00Z"
+                        Reason = "looks good" }
+
+              let s =
+                  sessionOrFail
+                      [ seedOp "a"
+                        RegisterRoutine { Registration = reg }
+                        RecordValidation { Run = run } ]
+
+              // Forge a valid DAG node with an Agent actor for ValidateRoutine (bypassing Session.submit).
+              let stream = OpStream.canonical hashFn Session.witness
+              let parent = s.Cursor
+
+              match Dag.appendOn stream explorer valOp [ parent ] s.Dag with
+              | Error fault -> failtestf "could not forge DAG: %s" (DagAppendFault.toString fault)
+              | Ok written ->
+                  let jsonl = Dag.toJsonl Wire.renderOp written.Dag
+
+                  match Session.ofJsonl hashFn jsonl with
+                  | Error msg -> Expect.stringContains msg "person" "refused as non-person validation"
+                  | Ok _ -> failtest "Session.ofJsonl loaded an Agent-authored ValidateRoutine"
+          }
+
+          test "CherryPick with Source = Onto deduplicates its DAG parent" {
+              let s =
+                  sessionOrFail
+                      [ seedOp "a"
+                        CherryPick
+                            { StateId = "b"
+                              Source = "a"
+                              Onto = "a"
+                              Label = "self pick"
+                              Payload = payload "{\"v\":\"a\"}" "h-a" } ]
+
+              let nodeB = Session.headOf "b" s |> Option.get
+              let parents = s.Dag.Nodes.[nodeB].Parents
+              Expect.equal parents (List.distinct parents) "no duplicate parent in DAG node"
+          }
+
+          test
+              "Session.submitGoverned refuses Assent, Declare, Mandate, and Under so dedicated gates cannot be bypassed" {
+              let policy = fullPolicy "curator"
+              let s = sessionOrFail [ seedOp "a" ]
+
+              let m: MandateRecord =
+                  { MandateId = "r1"
+                    Turn = { TurnId = "t1"; Cause = Instructed }
+                    Terms = Run
+                    IssuedBy = "curator"
+                    IssuedAt = "2026-01-01T00:00:00Z" }
+
+              let bypassed: (string * ExplorationOp) list =
+                  [ "Assent",
+                    Assent
+                        { StateId = "a"
+                          Record =
+                            { Party = "modeller"
+                              Verdict = Endorse
+                              Reason = "ok"
+                              AssentedBy = "curator"
+                              AssentedAt = "2026-01-01T00:00:00Z" } }
+                    "Declare",
+                    Declare
+                        { StateId = "a"
+                          Declaration =
+                            { InvariantId = "inv"
+                              Justification = "ok"
+                              DeclaredBy = "curator"
+                              DeclaredAt = "2026-01-01T00:00:00Z" } }
+                    "Mandate", Mandate { Mandate = m }
+                    "Under",
+                    Under
+                        { Mandate = "r1"
+                          Move = None
+                          Op = forkOp "b" "a" } ]
+
+              for label, op in bypassed do
+                  match Session.submitGoverned hashFn policy "curator" curator op s with
+                  | Error(PolicyBlocked r) ->
+                      Expect.stringContains
+                          r.Reason
+                          "not Session.submitGoverned"
+                          (label + " directed to dedicated path")
+                  | other -> failtestf "%s bypassed dedicated governed entry point: %A" label other
+          }
+
+          test
+              "Mandate anchors to Seed rather than Cursor so unrelated branch history is not pulled into line-local replay" {
+              let g: MandateRecord =
+                  { MandateId = "g1"
+                    Turn = { TurnId = "t1"; Cause = Instructed }
+                    Terms =
+                      Grant
+                          { Kind = "explore"
+                            Scope = WholeRecord
+                            Acts = [ MakeMove "add-term" ]
+                            Budget = { Fits = 2; ComputeClass = "standard" }
+                            Expiry = WhenSpent
+                            Confirmation = None }
+                    IssuedBy = "curator"
+                    IssuedAt = "2026-01-01T00:00:00Z" }
+
+              // Cursor is on unrelated branch "c" when Mandate "g1" is recorded.
+              let s =
+                  sessionOrFail
+                      [ seedOp "a"
+                        forkOp "b" "a"
+                        forkOp "c" "a"
+                        Mandate { Mandate = g }
+                        Under
+                            { Mandate = "g1"
+                              Move = Some "add-term"
+                              Op = forkOp "b2" "b" } ]
+
+              match Session.replayState "b2" s with
+              | Ok onB2 ->
+                  Expect.isFalse
+                      (Map.containsKey "c" onB2.States)
+                      "unrelated branch c must not be pulled into b2's line-local replay"
+
+                  Expect.isTrue (Map.containsKey "b2" onB2.States) "b2 is present"
+              | Error m -> failtestf "replay failed: %s" m
           } ]

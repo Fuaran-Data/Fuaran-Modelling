@@ -3,6 +3,8 @@
 
 namespace Fuaran.Modelling
 
+open System
+open System.Globalization
 open Fuaran.Core
 
 // ============================================================================
@@ -343,14 +345,34 @@ module Routines =
     let status (r: RoutineRef) (book: RoutineBook) : RoutineStatus option =
         resolve r book |> Result.toOption |> Option.map statusOf
 
-    /// The status at an instant (ISO 8601 UTC, compared ordinally): the last transition made at
-    /// or before it. `None` before the registration, or for a routine the record does not hold.
+    let private tryParseUtc (s: string) : DateTimeOffset option =
+        if String.IsNullOrWhiteSpace s then
+            None
+        else
+            let trimmed = s.Trim()
+            let hasUtcDesignator = trimmed.EndsWith "Z" || trimmed.EndsWith "+00:00"
+
+            if not hasUtcDesignator then
+                None
+            else
+                match DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) with
+                | true, dto when dto.Offset = TimeSpan.Zero -> Some dto
+                | _ -> None
+
+    let private compareInstant (a: string) (b: string) : int =
+        match tryParseUtc a, tryParseUtc b with
+        | Some da, Some db -> DateTimeOffset.Compare(da, db)
+        | _ -> System.String.CompareOrdinal(a, b)
+
+    /// The status at an instant (ISO 8601 UTC): the last transition made at or before it.
+    /// `None` before the registration, or for a routine the record does not hold.
     let statusAt (at: string) (r: RoutineRef) (book: RoutineBook) : RoutineStatus option =
         resolve r book
         |> Result.toOption
         |> Option.bind (fun e ->
             e.Transitions
-            |> List.filter (fun t -> System.String.CompareOrdinal(t.At, at) <= 0)
+            |> List.filter (fun t -> compareInstant t.At at <= 0)
+            |> List.sortWith (fun a b -> compareInstant a.At b.At)
             |> List.tryLast
             |> Option.map (fun t -> t.Status))
 
@@ -362,12 +384,13 @@ module Routines =
         |> List.choose (fun e ->
             let upTo =
                 e.Transitions
-                |> List.filter (fun t -> System.String.CompareOrdinal(t.At, at) <= 0)
+                |> List.filter (fun t -> compareInstant t.At at <= 0)
+                |> List.sortWith (fun a b -> compareInstant a.At b.At)
 
             match List.tryLast upTo with
             | Some t when t.Status = RoutineValidated -> Some(t.At, e.Registration.Routine)
             | _ -> None)
-        |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
+        |> List.sortWith (fun (a, _) (b, _) -> compareInstant a b)
         |> List.tryLast
         |> Option.map snd
 
@@ -411,6 +434,12 @@ module Routines =
             malformed r "an id, a version and a definition hash are all required"
         elif List.isEmpty g.Outputs then
             malformed r "a routine produces at least one quantity"
+        elif g.Outputs |> List.exists (fun o -> blank o.Quantity) then
+            malformed r "every routine output names a quantity"
+        elif blank g.RegisteredBy then
+            malformed r "a routine registration names who registered it"
+        elif blank g.RegisteredAt then
+            malformed r "a routine registration carries a timestamp"
         elif blank g.Reason then
             Error(UnreasonedTransition(r.Id, r.Version))
         elif (tryEntry r book).IsSome then
@@ -471,54 +500,70 @@ module Routines =
             | PeerActor _ ->
                 Error(ValidationNotByPerson(r.Id, r.Version, RoutineActor.kind actor, RoutineActor.id actor))
             | PersonActor person ->
-                if statusOf e = RoutineValidated then
+                if blank person then
+                    malformed r "a routine validation names who validated it"
+                elif blank at then
+                    malformed r "a routine validation carries a timestamp"
+                elif statusOf e = RoutineValidated then
                     Error(AlreadyValidated(r.Id, r.Version))
                 elif blank reason then
                     Error(UnreasonedTransition(r.Id, r.Version))
                 else
-                    match e.Runs |> List.tryFindBack (fun run -> run.VectorSetHash = vectorSetHash) with
-                    | None -> Error(NoVectorRun(r.Id, r.Version, vectorSetHash))
-                    | Some run ->
-                        match run.Results |> List.filter (fun v -> not v.Passed) with
-                        | _ :: _ as failed ->
-                            Error(VectorsFailed(r.Id, r.Version, failed |> List.map (fun v -> v.Vector)))
-                        | [] ->
-                            Ok(
-                                replace
-                                    { e with
-                                        Validation =
-                                            Some
-                                                { Routine = r
-                                                  VectorSetHash = vectorSetHash
-                                                  Results = run.Results
-                                                  Derivation = e.Registration.Derivation
-                                                  AcceptedBy = person
-                                                  AcceptedAt = at
-                                                  Reason = reason }
-                                        Transitions =
-                                            e.Transitions
-                                            @ [ { Status = RoutineValidated
-                                                  By = person
-                                                  At = at
-                                                  Reason = reason } ] }
-                                    book
-                            ))
+                    match e.Transitions |> List.tryLast with
+                    | Some last when compareInstant at last.At < 0 ->
+                        malformed r ("transition timestamp '" + at + "' precedes '" + last.At + "'")
+                    | _ ->
+                        match e.Runs |> List.tryFindBack (fun run -> run.VectorSetHash = vectorSetHash) with
+                        | None -> Error(NoVectorRun(r.Id, r.Version, vectorSetHash))
+                        | Some run ->
+                            match run.Results |> List.filter (fun v -> not v.Passed) with
+                            | _ :: _ as failed ->
+                                Error(VectorsFailed(r.Id, r.Version, failed |> List.map (fun v -> v.Vector)))
+                            | [] ->
+                                Ok(
+                                    replace
+                                        { e with
+                                            Validation =
+                                                Some
+                                                    { Routine = r
+                                                      VectorSetHash = vectorSetHash
+                                                      Results = run.Results
+                                                      Derivation = e.Registration.Derivation
+                                                      AcceptedBy = person
+                                                      AcceptedAt = at
+                                                      Reason = reason }
+                                            Transitions =
+                                                e.Transitions
+                                                @ [ { Status = RoutineValidated
+                                                      By = person
+                                                      At = at
+                                                      Reason = reason } ] }
+                                        book
+                                ))
 
     /// Retire a version, with a reason. Its quantities stay where they were recorded, naming it.
     let retire (r: RoutineRef) (by: string) (at: string) (reason: string) (book: RoutineBook) =
         live r book
         |> Result.bind (fun e ->
-            if blank reason then
+            if blank by then
+                malformed r "a routine retirement names who retired it"
+            elif blank at then
+                malformed r "a routine retirement carries a timestamp"
+            elif blank reason then
                 Error(UnreasonedTransition(r.Id, r.Version))
             else
-                Ok(
-                    replace
-                        { e with
-                            Transitions =
-                                e.Transitions
-                                @ [ { Status = RoutineRetired
-                                      By = by
-                                      At = at
-                                      Reason = reason } ] }
-                        book
-                ))
+                match e.Transitions |> List.tryLast with
+                | Some last when compareInstant at last.At < 0 ->
+                    malformed r ("transition timestamp '" + at + "' precedes '" + last.At + "'")
+                | _ ->
+                    Ok(
+                        replace
+                            { e with
+                                Transitions =
+                                    e.Transitions
+                                    @ [ { Status = RoutineRetired
+                                          By = by
+                                          At = at
+                                          Reason = reason } ] }
+                            book
+                    ))

@@ -594,6 +594,8 @@ module Criteria =
     /// One criterion against one snapshot.
     let evaluateOne (baselines: Baselines) (snapshot: OutputSnapshot) (c: Criterion) : ScoreRow =
         match c.Expectation with
+        | Ordering scopes when List.length scopes < 2 ->
+            unevaluated c None "an ordering expectation needs at least two scopes"
         | Ordering scopes ->
             let reads = scopes |> List.map (fun s -> read c snapshot s |> Result.bind scalar)
 
@@ -613,8 +615,16 @@ module Criteria =
                          | Ok v -> Some v
                          | Error _ -> None))
 
-                let margin = values |> List.pairwise |> List.map (fun (a, b) -> a - b) |> List.min
-                judged c None margin (margin >= 0.0)
+                if not (List.forall finite values) then
+                    unevaluated c None "the quantity has a non-finite value"
+                else
+                    let diffs = values |> List.pairwise |> List.map (fun (a, b) -> a - b)
+
+                    if List.isEmpty diffs || not (List.forall finite diffs) then
+                        unevaluated c None "the ordering margin is not finite"
+                    else
+                        let margin = List.min diffs
+                        judged c None margin (margin >= 0.0)
         | Shape shapeId ->
             match find snapshot c.Quantity c.Scope with
             | Error reason -> unevaluated c None reason
@@ -629,45 +639,111 @@ module Criteria =
                 let quantity = Some q
 
                 match expectation, q.Value with
-                | Sign Positive, Scalar v -> judged c quantity v (v > 0.0)
-                | Sign Negative, Scalar v -> judged c quantity (-v) (v < 0.0)
-                | Sign Positive, Interval(low, _) -> judged c quantity low (low > 0.0)
-                | Sign Negative, Interval(_, high) -> judged c quantity (-high) (high < 0.0)
+                | Sign Positive, Scalar v ->
+                    if finite v then
+                        judged c quantity v (v > 0.0)
+                    else
+                        unevaluated c quantity "the quantity has a non-finite value"
+                | Sign Negative, Scalar v ->
+                    if finite v then
+                        judged c quantity (-v) (v < 0.0)
+                    else
+                        unevaluated c quantity "the quantity has a non-finite value"
+                | Sign Positive, Interval(low, high) ->
+                    if not (finite low && finite high) then
+                        unevaluated c quantity "the interval has a non-finite bound"
+                    elif low > high then
+                        unevaluated c quantity "the interval is inverted (low > high)"
+                    else
+                        judged c quantity low (low > 0.0)
+                | Sign Negative, Interval(low, high) ->
+                    if not (finite low && finite high) then
+                        unevaluated c quantity "the interval has a non-finite bound"
+                    elif low > high then
+                        unevaluated c quantity "the interval is inverted (low > high)"
+                    else
+                        judged c quantity (-high) (high < 0.0)
                 | Band(low, high), Scalar v ->
-                    let m = min (v - low) (high - v)
-                    judged c quantity m (m >= 0.0)
-                | Band(low, high), Interval(l, h) ->
-                    let m = min (l - low) (high - h)
-                    judged c quantity m (m >= 0.0)
-                | Stability(maxMove, against), Scalar v ->
-                    match baselineSnapshots baselines against with
-                    | Error reason -> unevaluated c quantity reason
-                    | Ok baselineSet ->
-                        let others =
-                            baselineSet |> List.map (fun b -> read c b c.Scope |> Result.bind scalar)
+                    if not (finite low && finite high) || low > high then
+                        unevaluated c quantity "the band expectation has invalid bounds"
+                    elif not (finite v) then
+                        unevaluated c quantity "the quantity has a non-finite value"
+                    else
+                        let m = min (v - low) (high - v)
 
-                        match
-                            others
-                            |> List.tryPick (fun r ->
-                                (match r with
-                                 | Error e -> Some e
-                                 | Ok _ -> None))
-                        with
-                        | Some reason -> unevaluated c quantity ("on the baseline, " + reason)
-                        | None ->
-                            let moved =
-                                others
-                                |> List.choose (fun r ->
-                                    (match r with
-                                     | Ok b -> Some(abs (v - b))
-                                     | Error _ -> None))
-                                |> List.max
-
-                            let m = maxMove - moved
+                        if finite m then
                             judged c quantity m (m >= 0.0)
+                        else
+                            unevaluated c quantity "the band margin is not finite"
+                | Band(low, high), Interval(l, h) ->
+                    if not (finite low && finite high) || low > high then
+                        unevaluated c quantity "the band expectation has invalid bounds"
+                    elif not (finite l && finite h) then
+                        unevaluated c quantity "the interval has a non-finite bound"
+                    elif l > h then
+                        unevaluated c quantity "the interval is inverted (low > high)"
+                    else
+                        let m = min (l - low) (high - h)
+
+                        if finite m then
+                            judged c quantity m (m >= 0.0)
+                        else
+                            unevaluated c quantity "the band margin is not finite"
+                | Stability(maxMove, against), Scalar v ->
+                    if not (finite maxMove) || maxMove < 0.0 then
+                        unevaluated c quantity "the stability expectation has an invalid maxMove"
+                    elif not (finite v) then
+                        unevaluated c quantity "the quantity has a non-finite value"
+                    else
+                        match baselineSnapshots baselines against with
+                        | Error reason -> unevaluated c quantity reason
+                        | Ok baselineSet ->
+                            let others =
+                                baselineSet |> List.map (fun b -> read c b c.Scope |> Result.bind scalar)
+
+                            match
+                                others
+                                |> List.tryPick (fun r ->
+                                    (match r with
+                                     | Error e -> Some e
+                                     | Ok _ -> None))
+                            with
+                            | Some reason -> unevaluated c quantity ("on the baseline, " + reason)
+                            | None ->
+                                let bVals =
+                                    others
+                                    |> List.choose (fun r ->
+                                        (match r with
+                                         | Ok b -> Some b
+                                         | Error _ -> None))
+
+                                if List.isEmpty bVals || not (List.forall finite bVals) then
+                                    unevaluated c quantity "on the baseline, the quantity has a non-finite value"
+                                else
+                                    let moves = bVals |> List.map (fun b -> abs (v - b))
+
+                                    if not (List.forall finite moves) then
+                                        unevaluated c quantity "the stability margin is not finite"
+                                    else
+                                        let moved = List.max moves
+                                        let m = maxMove - moved
+
+                                        if finite m then
+                                            judged c quantity m (m >= 0.0)
+                                        else
+                                            unevaluated c quantity "the stability margin is not finite"
                 | Concordance(_, target, tolerance), Scalar v ->
-                    let m = tolerance - abs (v - target)
-                    judged c quantity m (m >= 0.0)
+                    if not (finite target && finite tolerance) || tolerance < 0.0 then
+                        unevaluated c quantity "the concordance expectation has an invalid target or tolerance"
+                    elif not (finite v) then
+                        unevaluated c quantity "the quantity has a non-finite value"
+                    else
+                        let m = tolerance - abs (v - target)
+
+                        if finite m then
+                            judged c quantity m (m >= 0.0)
+                        else
+                            unevaluated c quantity "the concordance margin is not finite"
                 | _, _ ->
                     match scalar q with
                     | Error reason -> unevaluated c quantity reason
@@ -706,7 +782,17 @@ module Criteria =
         : ScoreRow =
         let judgedRow = evaluateOne baselines snapshot c
         let read = quantitiesRead c snapshot
-        let refs = routinesRead c snapshot
+
+        let baselineRead =
+            match c.Expectation with
+            | Stability(_, against) ->
+                match baselineSnapshots baselines against with
+                | Ok bSnaps -> bSnaps |> List.collect (quantitiesRead c)
+                | Error _ -> []
+            | _ -> []
+
+        let allRead = read @ baselineRead
+        let refs = allRead |> List.choose (fun q -> q.Routine) |> List.distinct
 
         let citations =
             refs
@@ -717,8 +803,8 @@ module Criteria =
         let notThrough =
             match c.Routine with
             | Some wanted when
-                not (List.isEmpty read)
-                && read |> List.exists (fun q -> q.Routine <> Some wanted)
+                not (List.isEmpty allRead)
+                && allRead |> List.exists (fun q -> q.Routine <> Some wanted)
                 ->
                 Some(
                     "the criterion reads '"

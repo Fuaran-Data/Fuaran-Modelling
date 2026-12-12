@@ -310,6 +310,22 @@ gained `"refused"`, and `RejectClass` gained `outcomeRefusalMismatch` and
 `None`, so every existing outcome and refusal vector keeps its bytes). `Conformance.pinnedManifestDigest`
 moves in the same commit. The seam tag stays at 1.6. `0.8.0` is ready to tag.
 
+### `0.9.0` (draft)
+
+The `0.9.0` draft opens past tagged `v0.8.0` with breaking grant-authorization tightening and replay/numerical
+soundness hardening
+([D58](DECISIONS.md#d58--default-deny-grant-admission-single-use-terms-bound-confirmation-cards-reload-validation-and-numerical-soundness-guards)).
+In the types it is breaking: `GrantBreach` gains `NotDelegable of opKind: string`, `Rejection` gains
+`MalformedGrant of mandate: MandateId * reason: string`, and `GrantRefusal` gains `InvalidBudget` and
+`InvalidExpiry` (with matching wire codecs for `GrantBreach` and `Rejection`). In behaviour it is breaking:
+`Grants.needs` is default-deny, confirmation cards are single-use and bound to `Grants.termsDigest` via
+`Grants.confirmationAction`, `Replay`/`Score`/`Rescore` are metered against `Budget.Fits`, negative budgets
+and non-UTC `AtInstant` expiries are refused, `Session.submitGoverned` refuses `Assent`/`Declare`/`Mandate`/
+`Under` in favour of their dedicated entry points, `Session.ofJsonl` enforces `agentValidation`, `Mandate`
+anchors to the seed node, and `Criteria`/`Selection`/`Promotion`/`Routines`/`ComputeDialect` guard against
+`NaN`/`Infinity`, empty lists, blank fields, unvalidated baseline routines, and non-monotonic timestamps.
+The seam tag stays at 1.6.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

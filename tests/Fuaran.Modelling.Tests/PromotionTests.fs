@@ -393,4 +393,49 @@ let tests =
                   |> List.filter (fun w -> System.Text.RegularExpressions.Regex.IsMatch(lowered, "\\b" + w + "s?\\b"))
 
               Expect.isEmpty named "the procedure reads declared quantities only"
+          }
+
+          test "PromotionRule.check returns Unreadable on NaN, Infinity, or negative tolerance/fraction" {
+              let d: ShadowDiff =
+                  { Live = "live"
+                    LiveKey =
+                      { SpecHash = "h"
+                        DatasetVersion = "v1"
+                        Seed = "1"
+                        ProviderId = "p"
+                        ProviderVersion = "1" }
+                    Candidate = "cand"
+                    CandidateKey =
+                      { SpecHash = "h"
+                        DatasetVersion = "v2"
+                        Seed = "1"
+                        ProviderId = "p"
+                        ProviderVersion = "1" }
+                    Change = Refit
+                    Readings =
+                      [ { Metric = "m"
+                          Unit = None
+                          Live = 1.0
+                          Candidate = 1.0 } ]
+                    UnitMismatches = []
+                    NonFinite = []
+                    OnlyLive = []
+                    OnlyCandidate = [] }
+
+              let mkBand comp : PromotionBand =
+                  { Metric = "m"
+                    Unit = None
+                    Prefer = PreferHigher
+                    Comparator = comp }
+
+              for label, comp in
+                  [ "ValueAtLeast nan", BandComparator.ValueAtLeast nan
+                    "ValueAtMost infinity", BandComparator.ValueAtMost infinity
+                    "ImprovesOnIncumbentBy nan", BandComparator.ImprovesOnIncumbentBy nan
+                    "NoWorseThanIncumbentBy -0.1", BandComparator.NoWorseThanIncumbentBy -0.1
+                    "WithinFractionOfIncumbent -0.5", BandComparator.WithinFractionOfIncumbent -0.5
+                    "WithinFractionOfIncumbent infinity", BandComparator.WithinFractionOfIncumbent infinity ] do
+                  match PromotionRule.check d (mkBand comp) with
+                  | Unreadable _ -> ()
+                  | other -> failtestf "%s expected Unreadable, got %A" label other
           } ]

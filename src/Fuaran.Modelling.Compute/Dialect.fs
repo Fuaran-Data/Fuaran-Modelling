@@ -163,10 +163,30 @@ module ComputeDialect =
                         Term = k
                         Detail = "member not read by the pipeline codec; the specification does not carry it" } ]
                 | Some(_, w) -> unread (path + pointer k) v w)
-        | JArr sourceItems, JArr writtenItems when List.length sourceItems = List.length writtenItems ->
-            List.zip sourceItems writtenItems
-            |> List.mapi (fun i (s, w) -> unread (path + "/" + string i) s w)
-            |> List.concat
+        | JObj sourceFields, _ ->
+            sourceFields
+            |> List.map (fun (k, _) ->
+                { Path = path
+                  Term = k
+                  Detail = "member not read by the pipeline codec; the specification does not carry it" })
+        | JArr sourceItems, JArr writtenItems ->
+            let shared = min (List.length sourceItems) (List.length writtenItems)
+
+            let nested =
+                List.zip (List.take shared sourceItems) (List.take shared writtenItems)
+                |> List.mapi (fun i (s, w) -> unread (path + "/" + string i) s w)
+                |> List.concat
+
+            let dropped =
+                sourceItems
+                |> List.indexed
+                |> List.skip shared
+                |> List.map (fun (i, item) ->
+                    { Path = path + "/" + string i
+                      Term = stepType item
+                      Detail = "array element not preserved by the pipeline codec; the specification does not carry it" })
+
+            nested @ dropped
         | _ -> []
 
     let private importWith (reportResidue: bool) (text: string) : Result<ImportOutcome<ComputeSpec>, ImportFailure> =
@@ -276,6 +296,34 @@ module ComputeDialect =
           for i, g in List.indexed fit.GroupBy do
               yield "/fit/groupBy/" + string i, g ]
 
+    let private controlInvalid (control: FitControl) : string option =
+        let badTol (tol: float) =
+            System.Double.IsNaN tol
+            || System.Double.IsInfinity tol
+            || (Regression.GlmControl.create 100 tol).IsNone
+
+        match literal control.MaxIter, literal control.Tol with
+        | Some maxIter, Some tol ->
+            if
+                System.Double.IsNaN tol
+                || System.Double.IsInfinity tol
+                || (Regression.GlmControl.create maxIter tol).IsNone
+            then
+                Some("Compute refuses the control maxIter " + string maxIter + ", tol " + string tol)
+            else
+                None
+        | Some maxIter, None ->
+            if (Regression.GlmControl.create maxIter 1e-8).IsNone then
+                Some("Compute refuses the control maxIter " + string maxIter)
+            else
+                None
+        | None, Some tol ->
+            if badTol tol then
+                Some("Compute refuses the control tol " + string tol)
+            else
+                None
+        | None, None -> None
+
     /// Obligation 2 under a declaration: the deterministic verify tier, in a fixed order.
     ///
     /// Three sources, none of them this library's opinion about regression. Compute's own wire
@@ -332,14 +380,9 @@ module ComputeDialect =
                     ("the term '" + name + "' is named more than once"))
 
         let control =
-            match literal fit.Control.MaxIter, literal fit.Control.Tol with
-            | Some maxIter, Some tol when (Regression.GlmControl.create maxIter tol).IsNone ->
-                [ finding
-                      "CMP-CONTROL-OUT-OF-RANGE"
-                      Blocking
-                      "/fit/control"
-                      ("Compute refuses the control maxIter " + string maxIter + ", tol " + string tol) ]
-            | _ -> []
+            match controlInvalid fit.Control with
+            | Some msg -> [ finding "CMP-CONTROL-OUT-OF-RANGE" Blocking "/fit/control" msg ]
+            | None -> []
 
         let ridge =
             match fit.Ridge |> Option.bind literal with
@@ -477,10 +520,9 @@ module ComputeDialect =
                     { MaxIter = maxIter |> Option.map Slot.Lit |> Option.defaultValue s.Fit.Control.MaxIter
                       Tol = tol |> Option.map Slot.Lit |> Option.defaultValue s.Fit.Control.Tol }
 
-                match literal control.MaxIter, literal control.Tol with
-                | Some m, Some t when (Regression.GlmControl.create m t).IsNone ->
-                    Error(MalformedPack("Compute refuses the control maxIter " + string m + ", tol " + string t))
-                | _ ->
+                match controlInvalid control with
+                | Some msg -> Error(MalformedPack msg)
+                | None ->
                     Ok
                         { s with
                             Fit = { s.Fit with Control = control } }
@@ -489,7 +531,8 @@ module ComputeDialect =
         match Json.parse body |> Result.map (member' "penalty" >> Option.bind asFloat) with
         | Error m -> Error(MalformedPack("a ridge pack must be JSON: " + m))
         | Ok None -> Error(MalformedPack "a ridge pack carries a numeric 'penalty'")
-        | Ok(Some penalty) when penalty < 0.0 -> Error(MalformedPack "a ridge penalty is not negative")
+        | Ok(Some penalty) when System.Double.IsNaN penalty || System.Double.IsInfinity penalty || penalty < 0.0 ->
+            Error(MalformedPack "a ridge penalty is finite and not negative")
         | Ok(Some penalty) when penalty > 0.0 && s.Fit.Family <> FitFamily.Gaussian ->
             Error(
                 PackConflicts(

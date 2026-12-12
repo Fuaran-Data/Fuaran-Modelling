@@ -324,7 +324,9 @@ and non-UTC `AtInstant` expiries are refused, `Session.submitGoverned` refuses `
 `Under` in favour of their dedicated entry points, `Session.ofJsonl` enforces `agentValidation`, `Mandate`
 anchors to the seed node, and `Criteria`/`Selection`/`Promotion`/`Routines`/`ComputeDialect` guard against
 `NaN`/`Infinity`, empty lists, blank fields, unvalidated baseline routines, and non-monotonic timestamps.
-The seam tag stays at 1.6.
+The seam tag stays at 1.6. The draft also raises the dependency floor to `Fuaran.Core 0.47.1` and
+`Fuaran.Compute 0.51.0` so every package resolves the latest published pair, and moves per-version
+changelog prose out of `Directory.Build.props` into this file.
 
 ## 1.0
 

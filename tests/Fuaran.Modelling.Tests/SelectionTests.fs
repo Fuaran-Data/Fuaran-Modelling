@@ -331,6 +331,25 @@ let frontTests =
               let f = Selection.front r.E { declaration with Statistics = [] }
 
               Expect.equal (members f) [ "a"; "b" ] "both are on it"
+          }
+
+          test "Selection.propose returns None when Weighted tie-break has NaN weights" {
+              let r =
+                  { E = Exploration.empty; Ops = [] }
+                  |> steps (
+                      [ seedOp "root" ]
+                      @ ([ "a"; "b" ]
+                         |> List.collect (fun id ->
+                             [ forkOp id "root"; fit id "ds-0" "7" 0.5 true; fit id "ds-1" "7" 0.4 true ]))
+                  )
+
+              let f =
+                  Selection.front
+                      r.E
+                      { declaration with
+                          TieBreak = Some(Weighted [ "statistic:holdoutError", nan ]) }
+
+              Expect.isNone f.Proposed "NaN weights must not arbitrarily propose a branch"
           } ]
 
 // ---- the prunes ----------------------------------------------------------------

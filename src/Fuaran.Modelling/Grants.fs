@@ -3,6 +3,10 @@
 
 namespace Fuaran.Modelling
 
+open System
+open System.Globalization
+open Fuaran.Core
+
 // ============================================================================
 //  Runs, grants and the provenance chain (D52).
 //
@@ -80,6 +84,8 @@ type GrantRefusal =
     | UndeclaredKind of kind: string * declared: string list
     | ActOutsideKind of kind: string * act: GrantAct
     | OverCeiling of kind: string * asked: int * ceiling: int
+    | InvalidBudget of kind: string * fits: int
+    | InvalidExpiry of kind: string * expiry: string
     | ConfirmationMissing of kind: string
 
 [<RequireQualifiedAccess>]
@@ -120,6 +126,13 @@ module GrantRefusal =
             + kind
             + "' allows at most "
             + string ceiling
+        | InvalidBudget(kind, fits) -> "the grant for kind '" + kind + "' has negative fit budget " + string fits
+        | InvalidExpiry(kind, expiry) ->
+            "the grant for kind '"
+            + kind
+            + "' has non-UTC or malformed expiry instant '"
+            + expiry
+            + "'"
         | ConfirmationMissing kind -> "a grant of kind '" + kind + "' needs a confirmation card"
 
 [<RequireQualifiedAccess>]
@@ -127,6 +140,56 @@ module Grants =
 
     /// The option id a confirmation card offers, and the answer that confirms its grant.
     let confirmOption = "confirm"
+
+    /// Parse an ISO 8601 UTC timestamp with explicit UTC designator (`Z` or `+00:00`).
+    let tryParseUtc (s: string) : DateTimeOffset option =
+        if String.IsNullOrWhiteSpace s then
+            None
+        else
+            let trimmed = s.Trim()
+            let hasUtcDesignator = trimmed.EndsWith "Z" || trimmed.EndsWith "+00:00"
+
+            if not hasUtcDesignator then
+                None
+            else
+                match DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) with
+                | true, dto when dto.Offset = TimeSpan.Zero -> Some dto
+                | _ -> None
+
+    /// Canonical SHA-256 digest of a grant's terms (excluding its confirmation card id), used to
+    /// bind a confirmation card single-use to one grant's exact terms.
+    let termsDigest (t: GrantTerms) : string =
+        let scopeJ =
+            match t.Scope with
+            | WholeRecord -> Canonical.typed "wholeRecord" []
+            | Within roots -> Canonical.typed "within" [ "roots", JArr(roots |> List.map JStr) ]
+
+        let expiryJ =
+            match t.Expiry with
+            | WhenSpent -> Canonical.typed "whenSpent" []
+            | AtInstant at -> Canonical.typed "atInstant" [ "at", JStr at ]
+            | AtNextCard -> Canonical.typed "atNextCard" []
+
+        let payload =
+            JObj
+                [ "kind", JStr t.Kind
+                  "scope", scopeJ
+                  "acts", JArr(t.Acts |> List.map (GrantAct.encode >> JStr))
+                  "budget", JObj [ "fits", JInt t.Budget.Fits; "computeClass", JStr t.Budget.ComputeClass ]
+                  "expiry", expiryJ ]
+
+        let bytes =
+            Canonical.write Rendering.CrossHost payload
+            |> System.Text.Encoding.UTF8.GetBytes
+
+        "sha256:"
+        + (System.Security.Cryptography.SHA256.HashData bytes
+           |> Array.map (fun b -> b.ToString "x2")
+           |> String.concat "")
+
+    /// The `TakeAction` payload a confirmation card's `confirm` option must carry to bind it to
+    /// these grant terms.
+    let confirmationAction (t: GrantTerms) : string = "confirm-grant:" + termsDigest t
 
     let tryMandate (id: MandateId) (e: Exploration) : MandateRecord option =
         e.Guidance.Mandates |> List.tryFind (fun m -> m.MandateId = id)
@@ -171,7 +234,8 @@ module Grants =
         |> List.distinct
 
     /// The grant act an op under a grant needs, or the breach of naming none where it must.
-    let private needs (u: UnderOp) : Result<GrantAct option, GrantBreach> =
+    /// Default-deny: every operation not explicitly delegable is refused under a grant.
+    let private needs (t: GrantTerms) (u: UnderOp) : Result<GrantAct option, GrantBreach> =
         let move () =
             match u.Move with
             | Some m -> Ok(Some(MakeMove m))
@@ -183,21 +247,29 @@ module Grants =
         | Curate c ->
             match c.Record.Verdict with
             | RemedyReentry g -> Ok(Some(MakeMove g.Move))
-            | v -> Ok(PruneKind.ofVerdict v |> Option.map Prune)
+            | v ->
+                match PruneKind.ofVerdict v with
+                | Some pk -> Ok(Some(Prune pk))
+                | None -> Error(NotDelegable(Op.kindName u.Op))
         | Annotate _
         | Score _
         | Rescore _
         | Replay _ -> Ok(Some Fit)
-        | _ -> Ok None
+        | Card _ when t.Expiry = AtNextCard && not (List.isEmpty t.Acts) -> Ok None
+        | _ -> Error(NotDelegable(Op.kindName u.Op))
 
     /// Every op recorded under a mandate, in the order folded.
     let under (id: MandateId) (e: Exploration) : Attribution list =
         e.Guidance.Attributions |> List.filter (fun a -> a.Mandate = id)
 
+    let private isFitMeteredKind (opKind: string) : bool =
+        opKind = OpKind.encode AnnotateKind
+        || opKind = OpKind.encode ReplayKind
+        || opKind = OpKind.encode ScoreKind
+        || opKind = OpKind.encode RescoreKind
+
     let private fitsUsed (id: MandateId) (e: Exploration) : int =
-        under id e
-        |> List.filter (fun a -> a.OpKind = OpKind.encode AnnotateKind)
-        |> List.length
+        under id e |> List.filter (fun a -> isFitMeteredKind a.OpKind) |> List.length
 
     /// A grant that ends at the next card has ended once a card was posed under it.
     let private endedAtCard (t: GrantTerms) (id: MandateId) (e: Exploration) : bool =
@@ -223,15 +295,52 @@ module Grants =
             not (Map.containsKey id e.States) || up id Set.empty
 
     /// The fold's rule for a `Mandate` op: the record is seeded, the id is fresh, a grant carries
-    /// no never-delegable act, and a grant that names a confirmation card follows its answer.
+    /// no never-delegable act, its budget is non-negative, any instant expiry is valid UTC, and a
+    /// grant that names a confirmation card follows its single-use, terms-bound answer.
     let record (m: MandateRecord) (e: Exploration) : Result<Exploration, Rejection> =
-        let confirmed (card: CardId) =
-            let posed = e.Guidance.Cards |> List.exists (fun c -> c.CardId = card)
+        let confirmed (t: GrantTerms) (card: CardId) =
+            match e.Guidance.Cards |> List.tryFind (fun c -> c.CardId = card) with
+            | None -> Error(UnknownCard card)
+            | Some c ->
+                let alreadyUsed =
+                    e.Guidance.Mandates
+                    |> List.exists (fun existing ->
+                        match existing.Terms with
+                        | Grant et -> et.Confirmation = Some card
+                        | Run -> false)
 
-            match e.Guidance.Answers |> List.tryFind (fun a -> a.CardId = card) with
-            | _ when not posed -> Error(UnknownCard card)
-            | Some a when a.Chosen = confirmOption -> Ok()
-            | _ -> Error(Unconfirmed(m.MandateId, card))
+                let expectedAction = confirmationAction t
+
+                let optionBound =
+                    c.Options
+                    |> List.exists (fun o ->
+                        o.OptionId = confirmOption
+                        && match o.Choice with
+                           | TakeAction action -> action = expectedAction
+                           | _ -> false)
+
+                if alreadyUsed then
+                    Error(
+                        MalformedGrant(
+                            m.MandateId,
+                            "confirmation card '" + card + "' was already used by another grant"
+                        )
+                    )
+                elif not optionBound then
+                    Error(
+                        MalformedGrant(
+                            m.MandateId,
+                            "confirmation card '"
+                            + card
+                            + "' is not bound to this grant's terms digest ("
+                            + termsDigest t
+                            + ")"
+                        )
+                    )
+                else
+                    match e.Guidance.Answers |> List.tryFind (fun a -> a.CardId = card) with
+                    | Some a when a.Chosen = confirmOption -> Ok()
+                    | _ -> Error(Unconfirmed(m.MandateId, card))
 
         if Option.isNone e.Root then
             Error NotSeeded
@@ -241,10 +350,27 @@ module Grants =
             match m.Terms with
             | Run -> Ok()
             | Grant t ->
-                match floorOf t, t.Confirmation with
-                | act :: _, _ -> Error(NeverDelegable(act, m.MandateId))
-                | [], Some card -> confirmed card
-                | [], None -> Ok()
+                match floorOf t with
+                | act :: _ -> Error(NeverDelegable(act, m.MandateId))
+                | [] when t.Budget.Fits < 0 ->
+                    Error(MalformedGrant(m.MandateId, "fit budget cannot be negative: " + string t.Budget.Fits))
+                | [] ->
+                    let expiryOk =
+                        match t.Expiry with
+                        | AtInstant at when (tryParseUtc at).IsNone ->
+                            Error(
+                                MalformedGrant(
+                                    m.MandateId,
+                                    "expiry instant '" + at + "' is not a valid ISO 8601 UTC timestamp"
+                                )
+                            )
+                        | _ -> Ok()
+
+                    expiryOk
+                    |> Result.bind (fun () ->
+                        match t.Confirmation with
+                        | Some card -> confirmed t card
+                        | None -> Ok())
             |> Result.map (fun () ->
                 { e with
                     Guidance =
@@ -270,13 +396,16 @@ module Grants =
                 if endedAtCard t m.MandateId e then
                     outside EndedAtCard
                 else
-                    match outOfScope, needs u with
+                    match outOfScope, needs t u with
                     | Some id, _ -> outside (OutOfScope id)
                     | None, Error b -> outside b
                     | None, Ok(Some act) when not (List.contains act t.Acts) -> outside (NotGranted act)
                     | None, Ok _ ->
                         match op with
-                        | Annotate _ when fitsUsed m.MandateId e >= t.Budget.Fits -> outside (BudgetSpent t.Budget.Fits)
+                        | Annotate _
+                        | Replay _
+                        | Score _
+                        | Rescore _ when fitsUsed m.MandateId e >= t.Budget.Fits -> outside (BudgetSpent t.Budget.Fits)
                         | _ -> Ok()
 
     /// Record the attribution of an op that folded under a mandate.
@@ -299,10 +428,15 @@ module Grants =
         | Some { Terms = Grant t } ->
             let used = fitsUsed id e
 
+            let isLapsedAt (at: string) (n: string) : bool =
+                match tryParseUtc n, tryParseUtc at with
+                | Some nDto, Some atDto -> nDto >= atDto
+                | _ -> true
+
             let status =
                 match t.Expiry, now with
                 | _ when endedAtCard t id e -> GrantEndedAtCard
-                | AtInstant at, Some n when System.String.CompareOrdinal(n, at) >= 0 -> GrantLapsed
+                | AtInstant at, Some n when isLapsedAt at n -> GrantLapsed
                 | _ when used >= t.Budget.Fits && List.contains Fit t.Acts -> GrantSpent
                 | _ -> GrantOpen
 
@@ -319,8 +453,10 @@ module Grants =
     /// (the fold refuses that one by name).
     let liveAt (now: string) (id: MandateId) (e: Exploration) : Result<unit, GrantBreach> =
         match tryMandate id e with
-        | Some { Terms = Grant { Expiry = AtInstant at } } when System.String.CompareOrdinal(now, at) >= 0 ->
-            Error(GrantBreach.Lapsed at)
+        | Some { Terms = Grant { Expiry = AtInstant at } } ->
+            match tryParseUtc now, tryParseUtc at with
+            | Some nowDto, Some atDto when nowDto < atDto -> Ok()
+            | _ -> Error(GrantBreach.Lapsed at)
         | _ -> Ok()
 
 [<RequireQualifiedAccess>]
@@ -397,7 +533,11 @@ module GrantPolicy =
                     | Some k ->
                         match t.Acts |> List.tryFind (fun a -> not (List.contains a k.Acts)) with
                         | Some act -> Error(ActOutsideKind(k.Id, act))
+                        | None when t.Budget.Fits < 0 -> Error(InvalidBudget(k.Id, t.Budget.Fits))
                         | None when t.Budget.Fits > k.MaxFits -> Error(OverCeiling(k.Id, t.Budget.Fits, k.MaxFits))
-                        | None when k.ConfirmationRequired && Option.isNone t.Confirmation ->
-                            Error(ConfirmationMissing k.Id)
-                        | None -> Ok()
+                        | None ->
+                            match t.Expiry with
+                            | AtInstant at when (Grants.tryParseUtc at).IsNone -> Error(InvalidExpiry(k.Id, at))
+                            | _ when k.ConfirmationRequired && Option.isNone t.Confirmation ->
+                                Error(ConfirmationMissing k.Id)
+                            | _ -> Ok()

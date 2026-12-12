@@ -1946,3 +1946,54 @@ carrying those vectors in the same commit. Per D24, `Fuaran.Modelling.BackendRef
 `Bridge.toManagerRefusal` narrows `ProviderRefused` to `BackendPolicyRefused "wire:providerRefused"`.
 In the types the mirror change is breaking (`FitOutcome` gains a field and `Refusal` gains a case),
 and on the wire it is additive — every existing vector keeps its bytes.
+
+## D58 — Default-deny grant admission, single-use terms-bound confirmation cards, reload validation, and numerical soundness guards
+
+Phase 69 closes grant-authorization bypasses, replay gaps, and numerical/input-validation defects across the
+manager and Compute dialect, opening the `0.9.0` draft past tagged `v0.8.0`.
+
+**`Grants.needs` is default-deny, and fit budgets meter every fit-class op.** Previously `Grants.needs` ended
+with a wildcard `_ -> Ok None`, admitting any operation not explicitly matched (`RetireRoutine`,
+`RegisterRoutine`, `RecordValidation`, `Propose`, `Card`, `ReturnTo`, `Curate Note`, `Seed`) even under an
+empty-acts, zero-fit grant. `Grants.needs` now returns `Error (NotDelegable (Op.kindName u.Op))` for every
+operation outside the explicit delegable set (`Fork`, `CherryPick`, recorded prune `Curate` kinds,
+`RemedyReentry`, `Annotate`, `Score`, `Rescore`, `Replay`, and one `Card` strictly when `Expiry = AtNextCard`
+and `Acts` is non-empty). `Grants.fitsUsed` and `Grants.admit` now meter `Annotate`, `Replay`, `Score`, and
+`Rescore` against `Budget.Fits`, and negative `Budget.Fits` is refused in both `Grants.record`
+(`MalformedGrant`) and `GrantPolicy.authorise` (`InvalidBudget`).
+
+**Confirmation cards are single-use and bound to `Grants.termsDigest`.** `Grants.termsDigest` computes the
+canonical SHA-256 digest of a grant's terms (excluding `Confirmation`), and `Grants.confirmationAction`
+formats `"confirm-grant:" + termsDigest t`. `Grants.record` refuses any grant whose confirmation card was
+already used by a prior grant or whose `confirm` option does not carry `TakeAction (confirmationAction t)`
+(`MalformedGrant`), closing confirmation-card replay and cross-grant substitution.
+
+**`AtInstant` validates ISO 8601 UTC `DateTimeOffset`.** Ordinal string comparison misorders non-UTC offsets
+and fractional seconds (`.` < `Z`). `Grants.tryParseUtc` requires an explicit UTC designator (`Z` or `+00:00`)
+and parses via `DateTimeOffset.TryParse(..., RoundtripKind)`; non-UTC or malformed instants are refused at
+grant creation (`MalformedGrant` / `InvalidExpiry`), and `Grants.liveAt` / `Grants.progress` compare parsed
+UTC instants fail-closed.
+
+**Dedicated governed entry points cannot be bypassed, and reload enforces `agentValidation`.**
+`Session.submitGoverned` refuses `Assent`, `Declare`, `Mandate`, and `Under` with `PolicyBlocked` directing
+callers to `submitAssent`, `submitDeclaration`, `submitMandate`, and `submitUnder`. `Session.ofJsonl` runs
+the same `agentValidation` check as `Session.submit`, refusing any `Agent`-authored `ValidateRoutine` node
+on reload. `Session.parentsOf` deduplicates parents on `CherryPick` when `Source = Onto`, and non-confirmed
+`Mandate` ops anchor to the `Seed` root node rather than `s.Cursor` so unrelated branch history is not pulled
+into line-local `replayState`.
+
+**Numerical and structural guards across `Criteria`, `Selection`, `Promotion`, `Routines`, and `ComputeDialect`.**
+`Criteria.evaluateOne` returns `Unevaluated` on non-finite scalars/intervals/margins/baselines, inverted
+intervals, and `Ordering` lists with fewer than two scopes; `Criteria.evaluateOneUnder` also checks routine
+standing on baseline snapshots read by `Stability` criteria. `Selection.propose` returns `None` on empty
+tie-break lists or non-finite weights/scores (preventing `nan <> nan` arbitrary selection).
+`PromotionRule.check` returns `Unreadable` on non-finite comparator parameters/readings or negative
+tolerance/fraction bounds. `Routines.register`, `validate`, and `retire` refuse blank actor, quantity, or
+timestamp fields and non-monotonic transition timestamps, and `statusAt`/`validAt` compare parsed UTC instants.
+`ComputeDialect` validates partial-literal `GlmControl` bounds (when only `MaxIter` or `Tol` is a literal),
+rejects non-finite ridge penalties in `applyRidge`, and reports residue in `unread` when JSON array lengths
+differ or object shapes are dropped.
+
+In the types the change is breaking: `GrantBreach` gains `NotDelegable`, `Rejection` gains `MalformedGrant`,
+`GrantRefusal` gains `InvalidBudget` and `InvalidExpiry`, and `Grants.record` / `Grants.admit` /
+`Session.submitGoverned` tighten admission rules. The seam tag stays at `1.6`.

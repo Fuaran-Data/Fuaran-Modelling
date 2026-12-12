@@ -134,8 +134,20 @@
          mirror's `providerRefused` refusal class and `refused` outcome status (`FitOutcome.Refusal`,
          D57), and the dependency floor raise to `Fuaran.Core` 0.46.0 and `Fuaran.Compute` 0.50.1
          (Phase 61, D57) so all four packages resolve a single `Fuaran.Core 0.46.0` graph. See
-         VERSIONING.md for the per-addition breaking and additive accounting. -->
-    <Version>0.8.0</Version>
+         VERSIONING.md for the per-addition breaking and additive accounting.
+
+         0.9.0 (2026-12-12, draft): breaking grant-authorization tightening and replay/numerical
+         soundness hardening past tagged v0.8.0 (Phase 69, D58). `GrantBreach` gains `NotDelegable`,
+         `Rejection` gains `MalformedGrant`, `GrantRefusal` gains `InvalidBudget` and `InvalidExpiry`,
+         `Grants.needs` is default-deny, confirmation cards are single-use and bound to
+         `Grants.termsDigest`, fit budgets meter `Replay`/`Score`/`Rescore` and reject negative values,
+         `AtInstant` validates UTC `DateTimeOffset`, `Session.submitGoverned` routes `Assent`/`Declare`/
+         `Mandate`/`Under` to their dedicated governed paths, `Session.ofJsonl` enforces
+         `agentValidation`, `CherryPick` deduplicates parents when `Source = Onto`, `Mandate` anchors
+         to the seed node rather than the cursor, and `Criteria`/`Selection`/`Promotion`/`Routines`/
+         `ComputeDialect` guard against `NaN`/`Infinity`, empty lists, blank fields, unvalidated
+         baseline routines, and non-monotonic timestamps. -->
+    <Version>0.9.0</Version>
     <!-- Every package this repository depends on restores from nuget.org (nuget.config), so a pin
          must name a tagged, published version. -->
     <FuaranRestorePath>public</FuaranRestorePath>

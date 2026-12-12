@@ -368,16 +368,16 @@ let grantTests =
               | None -> failtest "no progress for the grant"
           }
 
-          test "a grant prunes only by the kinds it carries; a note needs no act" {
+          test "a grant prunes only by the kinds it carries; a note is not delegable under a grant" {
               let g = mandate (grantOf "g1" (terms acts))
 
-              let e =
-                  foldOrFail (
-                      baseOps
-                      @ [ g; under "g1" None (setAside "s1"); under "g1" None (curateOp "s1" Note "n") ]
-                  )
+              let e = foldOrFail (baseOps @ [ g; under "g1" None (setAside "s1") ])
 
-              Expect.equal (Grants.under "g1" e |> List.length) 2 "both recorded under the grant"
+              Expect.equal (Grants.under "g1" e |> List.length) 1 "set-aside recorded under the grant"
+
+              refuses
+                  (baseOps @ [ g; under "g1" None (curateOp "s1" Note "n") ])
+                  (OutsideGrant("g1", NotDelegable "curate"))
 
               refuses
                   (baseOps @ [ g; under "g1" None (budgetExhausted "s1") ])
@@ -577,20 +577,18 @@ let policySeamTests =
               | Error f -> failtestf "refused: %A" f
           }
 
-          test "a grant naming a confirmation card follows its answer" {
-              let g =
-                  mandate (
-                      grantOf
-                          "g1"
-                          { terms acts with
-                              Confirmation = Some "k0" }
-                  )
+          test "a grant naming a confirmation card follows its terms-bound answer" {
+              let gTerms =
+                  { terms acts with
+                      Confirmation = Some "k0" }
+
+              let g = mandate (grantOf "g1" gTerms)
 
               let confirmCard =
                   cardOf
                       "k0"
                       "confirm-grant"
-                      [ option Grants.confirmOption (TakeAction "run it")
+                      [ option Grants.confirmOption (TakeAction(Grants.confirmationAction gTerms))
                         option "decline" (TakeAction "do not") ]
                       None
 
@@ -934,6 +932,7 @@ let wireTests =
                     DuplicateMandate "g"
                     NeverDelegable(Publishing, "g")
                     Unconfirmed("g", "k")
+                    MalformedGrant("g", "bad terms")
                     UnknownCard "k"
                     DuplicateCard "k"
                     MalformedCard("k", "why")
@@ -946,7 +945,8 @@ let wireTests =
                        BudgetSpent 3
                        EndedAtCard
                        GrantBreach.Lapsed "t"
-                       NestedMandate ]
+                       NestedMandate
+                       NotDelegable "retireRoutine" ]
                      |> List.map (fun b -> OutsideGrant("g", b))) do
                   match
                       Json.parse (Canonical.write Rendering.CrossHost (Wire.encodeRejection r))
@@ -957,20 +957,25 @@ let wireTests =
           }
 
           test "a guided record round-trips whole, and replays to the same record on every load" {
+              let gTerms =
+                  { terms acts with
+                      Confirmation = Some "k0" }
+
               let ops =
                   baseOps
-                  @ [ card (cardOf "k0" "confirm-grant" [ option Grants.confirmOption (TakeAction "go") ] None)
-                      answer (answerOf "k0" Grants.confirmOption)
-                      mandate (
-                          grantOf
-                              "g1"
-                              { terms acts with
-                                  Confirmation = Some "k0" }
+                  @ [ card (
+                          cardOf
+                              "k0"
+                              "confirm-grant"
+                              [ option Grants.confirmOption (TakeAction(Grants.confirmationAction gTerms)) ]
+                              None
                       )
+                      answer (answerOf "k0" Grants.confirmOption)
+                      mandate (grantOf "g1" gTerms)
                       under "g1" (Some "add-term") (forkOp "s2" "s1")
                       under "g1" None (annotate "s2" "h-a")
                       forkOp "x2" "x"
-                      under "g1" None (card (keepOrPrune "k1"))
+                      card (keepOrPrune "k1")
                       under "g1" None (annotate "s1" "h-b")
                       answer (answerOf "k1" "prune") ]
 
@@ -1008,4 +1013,231 @@ let wireTests =
                   (Provenance.ofBranch "s2" first.Record |> List.map (fun p -> p.Attribution))
                   (Provenance.ofBranch "s2" live.Record |> List.map (fun p -> p.Attribution))
                   "and the provenance"
+          } ]
+
+[<Tests>]
+let hardeningTests =
+    testList
+        "Guidance / Phase 69 grant hardening"
+        [ test "empty-acts zero-fit grant refuses non-delegable ops via Session.submitUnder" {
+              let routineRef: RoutineRef =
+                  { Id = "decomp"
+                    Version = "1.0"
+                    DefinitionHash = "sha256:def1" }
+
+              let reg: RoutineRegistration =
+                  { Routine = routineRef
+                    Dialects = [ "test" ]
+                    Outputs = [ { Quantity = "lift"; Unit = None } ]
+                    Derivation = None
+                    Reason = "initial"
+                    RegisteredBy = "curator"
+                    RegisteredAt = "2026-01-01T00:00:00Z" }
+
+              let emptyGrant =
+                  grantOf
+                      "g-empty"
+                      { Kind = "empty"
+                        Scope = WholeRecord
+                        Acts = []
+                        Budget = { Fits = 0; ComputeClass = "standard" }
+                        Expiry = WhenSpent
+                        Confirmation = None }
+
+              let s =
+                  sessionOrFail (baseOps @ [ RegisterRoutine { Registration = reg }; mandate emptyGrant ])
+
+              let forbiddenOps: (string * ExplorationOp) list =
+                  [ "RetireRoutine",
+                    RetireRoutine
+                        { Routine = routineRef
+                          RetiredBy = "explorer"
+                          RetiredAt = "2026-01-02T00:00:00Z"
+                          Reason = "unauthorized" }
+                    "RegisterRoutine",
+                    RegisterRoutine
+                        { Registration =
+                            { reg with
+                                Routine = { routineRef with Version = "2.0" } } }
+                    "RecordValidation",
+                    RecordValidation
+                        { Run =
+                            { Routine = routineRef
+                              VectorSetHash = "sha256:vs1"
+                              Results =
+                                [ { Vector = "v1"
+                                    Passed = true
+                                    Detail = "ok" } ]
+                              RunBy = "explorer"
+                              RunAt = "2026-01-02T00:00:00Z" } }
+                    "Propose",
+                    Propose
+                        { Proposal =
+                            { ProposalId = "p1"
+                              From = "s1"
+                              ProposedId = "s2"
+                              Label = "proposed"
+                              Payload = payload "{}" "h2"
+                              Rationale = "try"
+                              ProposedBy = "explorer" } }
+                    "Card", card (keepOrPrune "k1")
+                    "ReturnTo", ReturnTo { To = "s1" }
+                    "Curate Note", curateOp "s1" Note "sneaky note" ]
+
+              for label, op in forbiddenOps do
+                  let u: UnderOp =
+                      { Mandate = "g-empty"
+                        Move = None
+                        Op = op }
+
+                  match Session.submitUnder hashFn Policy.empty "explorer" explorer "2026-01-02T00:00:00Z" u s with
+                  | Error(UnderFoldRejected(OutsideGrant("g-empty", _))) -> ()
+                  | other -> failtestf "%s was not refused under empty-acts grant: %A" label other
+          }
+
+          test "confirmation card cannot be reused across two grants and must bind to terms digest" {
+              let gTerms =
+                  { terms acts with
+                      Confirmation = Some "k-reuse" }
+
+              let confirmCard =
+                  cardOf
+                      "k-reuse"
+                      "confirm-grant"
+                      [ option Grants.confirmOption (TakeAction(Grants.confirmationAction gTerms))
+                        option "decline" (TakeAction "do not") ]
+                      None
+
+              let g1 = grantOf "g1" gTerms
+              let g2 = grantOf "g2" gTerms
+
+              let s =
+                  sessionOrFail (
+                      baseOps
+                      @ [ card confirmCard
+                          answer (answerOf "k-reuse" Grants.confirmOption)
+                          mandate g1 ]
+                  )
+
+              match Session.submit hashFn curator (mandate g2) s with
+              | Error(MalformedGrant("g2", msg)) -> Expect.stringContains msg "already used" "single-use card refused"
+              | other -> failtestf "expected MalformedGrant for reused confirmation card, got %A" other
+
+              // A card bound to different terms (e.g. different budget) is refused for another grant.
+              let otherTerms =
+                  { gTerms with
+                      Budget = { Fits = 99; ComputeClass = "standard" }
+                      Confirmation = Some "k-other" }
+
+              let wrongCard =
+                  cardOf
+                      "k-other"
+                      "confirm-grant"
+                      [ option Grants.confirmOption (TakeAction(Grants.confirmationAction gTerms)) ]
+                      None
+
+              let s2 =
+                  sessionOrFail (baseOps @ [ card wrongCard; answer (answerOf "k-other" Grants.confirmOption) ])
+
+              match Session.submit hashFn curator (mandate (grantOf "g-mismatch" otherTerms)) s2 with
+              | Error(MalformedGrant("g-mismatch", msg)) ->
+                  Expect.stringContains msg "terms digest" "terms digest mismatch refused"
+              | other -> failtestf "expected MalformedGrant for terms mismatch, got %A" other
+          }
+
+          test "Replay, Score, and Rescore are metered against Budget.Fits and negative Budget.Fits is refused" {
+              let negGrant =
+                  grantOf
+                      "g-neg"
+                      { terms [ Fit ] with
+                          Budget = { Fits = -1; ComputeClass = "standard" } }
+
+              match Session.submit hashFn curator (mandate negGrant) (sessionOrFail baseOps) with
+              | Error _ -> ()
+              | Ok _ -> failtest "negative Budget.Fits was accepted"
+
+              let oneFitGrant =
+                  grantOf
+                      "g-one"
+                      { terms [ Fit ] with
+                          Scope = WholeRecord
+                          Budget = { Fits = 1; ComputeClass = "standard" } }
+
+              let key = (outcome "h1").Key
+
+              let scoreOp =
+                  Score
+                      { StateId = "s1"
+                        Record =
+                          { Key = key
+                            Snapshot = { Quantities = [] }
+                            Scorecard = None
+                            RecordedAt = "2026-01-02T00:00:00Z"
+                            Rescored = None } }
+
+              let rescoreOp =
+                  Rescore
+                      { StateId = "s1"
+                        Record =
+                          { Key = key
+                            Snapshot = { Quantities = [] }
+                            Scorecard = None
+                            RecordedAt = "2026-01-02T00:00:00Z"
+                            Rescored = Some "rescore" } }
+
+              let replayOp =
+                  Replay
+                      { Receipt =
+                          { ReplayId = "rp1"
+                            DatasetVersion = "v2"
+                            Requested = [ "s1" ]
+                            Landed = [ "s1", key ]
+                            Refused = []
+                            ReplayedBy = "explorer"
+                            ReplayedAt = "2026-01-02T00:00:00Z" } }
+
+              // 1 annotate spends the 1-fit budget; Score/Rescore/Replay must then be refused as BudgetSpent.
+              let spent =
+                  sessionOrFail (baseOps @ [ mandate oneFitGrant; under "g-one" None (annotate "s1" "h1") ])
+
+              for label, op in [ "Score", scoreOp; "Rescore", rescoreOp; "Replay", replayOp ] do
+                  let u: UnderOp =
+                      { Mandate = "g-one"
+                        Move = None
+                        Op = op }
+
+                  match Session.submitUnder hashFn Policy.empty "explorer" explorer "2026-01-02T00:00:00Z" u spent with
+                  | Error(UnderFoldRejected(OutsideGrant("g-one", BudgetSpent 1))) -> ()
+                  | other -> failtestf "%s exceeded Budget.Fits without BudgetSpent: %A" label other
+          }
+
+          test "AtInstant expiry validates UTC DateTimeOffset and handles fractional seconds accurately" {
+              // Non-UTC offset must be refused when recording a grant.
+              let nonUtc =
+                  grantOf
+                      "g-nonutc"
+                      { terms acts with
+                          Expiry = AtInstant "2026-01-03T00:00:00+02:00" }
+
+              match Session.submit hashFn curator (mandate nonUtc) (sessionOrFail baseOps) with
+              | Error _ -> ()
+              | Ok _ -> failtest "non-UTC AtInstant expiry was accepted"
+
+              // Fractional second after expiry must be treated as lapsed (ordinal compare gets '.' < 'Z' wrong!).
+              let g =
+                  grantOf
+                      "g-frac"
+                      { terms acts with
+                          Expiry = AtInstant "2026-01-03T00:00:00Z" }
+
+              let s = sessionOrFail (baseOps @ [ mandate g ])
+
+              let u: UnderOp =
+                  { Mandate = "g-frac"
+                    Move = Some "add-term"
+                    Op = forkOp "s2" "s1" }
+
+              match Session.submitUnder hashFn Policy.empty "explorer" explorer "2026-01-03T00:00:00.500Z" u s with
+              | Error(UnderLapsed("g-frac", _)) -> ()
+              | other -> failtestf "fractional-second instant past expiry was not lapsed: %A" other
           } ]

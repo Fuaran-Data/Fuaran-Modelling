@@ -406,6 +406,9 @@ module ShadowDiff =
 [<RequireQualifiedAccess>]
 module PromotionRule =
 
+    let private finite (x: float) =
+        not (System.Double.IsNaN x || System.Double.IsInfinity x)
+
     /// How far the candidate leads the live version, in the preferred direction.
     let private lead (prefer: MetricPreference) (live: float) (candidate: float) : float =
         match prefer with
@@ -420,25 +423,61 @@ module PromotionRule =
         let orNone (u: UnitOfMeasure option) =
             u |> Option.map Unit.render |> Option.defaultValue "no unit"
 
-        match reading with
-        | Some r when not (SeriesUnits.agree band.Unit r.Unit) ->
+        let invalidComparator =
+            match band.Comparator with
+            | BandComparator.ValueAtLeast t
+            | BandComparator.ValueAtMost t when not (finite t) -> Some "the band threshold is not finite"
+            | BandComparator.ImprovesOnIncumbentBy m when not (finite m) -> Some "the band margin is not finite"
+            | BandComparator.NoWorseThanIncumbentBy t when not (finite t) || t < 0.0 ->
+                Some "the band tolerance must be finite and non-negative"
+            | BandComparator.WithinFractionOfIncumbent f when not (finite f) || f < 0.0 ->
+                Some "the band fraction must be finite and non-negative"
+            | _ -> None
+
+        match invalidComparator, reading with
+        | Some reason, _ -> Unreadable reason
+        | None, Some r when not (SeriesUnits.agree band.Unit r.Unit) ->
             Unreadable(
                 "the band is stated in "
                 + orNone band.Unit
                 + " and both sides read "
                 + orNone r.Unit
             )
-        | Some r ->
-            let holds =
-                match band.Comparator with
-                | BandComparator.ValueAtLeast t -> r.Candidate >= t
-                | BandComparator.ValueAtMost t -> r.Candidate <= t
-                | BandComparator.ImprovesOnIncumbentBy m -> lead band.Prefer r.Live r.Candidate > m
-                | BandComparator.NoWorseThanIncumbentBy t -> lead band.Prefer r.Live r.Candidate >= -t
-                | BandComparator.WithinFractionOfIncumbent f -> abs (r.Candidate - r.Live) <= abs r.Live * f
+        | None, Some r when not (finite r.Live && finite r.Candidate) ->
+            Unreadable "a side reads it as a non-finite number"
+        | None, Some r ->
+            match band.Comparator with
+            | BandComparator.ValueAtLeast t -> if r.Candidate >= t then Holds else Breaks
+            | BandComparator.ValueAtMost t -> if r.Candidate <= t then Holds else Breaks
+            | BandComparator.ImprovesOnIncumbentBy m ->
+                let d = lead band.Prefer r.Live r.Candidate
 
-            if holds then Holds else Breaks
-        | None ->
+                if not (finite d) then
+                    Unreadable "the lead over the incumbent is not finite"
+                elif d > m then
+                    Holds
+                else
+                    Breaks
+            | BandComparator.NoWorseThanIncumbentBy t ->
+                let d = lead band.Prefer r.Live r.Candidate
+
+                if not (finite d) then
+                    Unreadable "the lead over the incumbent is not finite"
+                elif d >= -t then
+                    Holds
+                else
+                    Breaks
+            | BandComparator.WithinFractionOfIncumbent f ->
+                let delta = abs (r.Candidate - r.Live)
+                let bound = abs r.Live * f
+
+                if not (finite delta && finite bound) then
+                    Unreadable "the fractional band comparison is not finite"
+                elif delta <= bound then
+                    Holds
+                else
+                    Breaks
+        | None, None ->
             if diff.UnitMismatches |> List.exists (fun u -> u.Metric = band.Metric) then
                 Unreadable "the two sides read it in different units"
             elif List.contains band.Metric diff.NonFinite then

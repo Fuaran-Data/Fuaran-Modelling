@@ -856,6 +856,8 @@ type GrantBreach =
     | Lapsed of at: string
     /// A mandate, or an op already under one, inside another mandate.
     | NestedMandate
+    /// An operation kind that is never delegable under a grant.
+    | NotDelegable of opKind: string
 
 [<RequireQualifiedAccess>]
 module GrantAct =
@@ -895,6 +897,7 @@ module GrantBreach =
         | EndedAtCard -> "the grant ended at the decision card posed under it"
         | Lapsed at -> "the grant lapsed at " + at
         | NestedMandate -> "a mandate, or an op already under one, cannot be made under another mandate"
+        | NotDelegable opKind -> "operation '" + opKind + "' is not delegable under a grant"
 
 /// Why an op was refused by the fold. Enumerable data, never a bare error string: a
 /// refusal names the failure so a caller can enumerate what to do instead.
@@ -954,6 +957,8 @@ type Rejection =
     | OutsideGrant of mandate: MandateId * breach: GrantBreach
     /// A grant names a confirmation card that is not answered `confirm`.
     | Unconfirmed of mandate: MandateId * card: CardId
+    /// A grant has invalid terms (negative budget, non-UTC expiry, reused or unbound confirmation card).
+    | MalformedGrant of mandate: MandateId * reason: string
     | UnknownCard of CardId
     | DuplicateCard of CardId
     /// A card with no question, no options, repeated option ids, or a recommendation naming no
@@ -1059,6 +1064,7 @@ module Rejection =
             + "' needs card '"
             + card
             + "' answered 'confirm' before it is recorded"
+        | MalformedGrant(id, reason) -> "grant '" + id + "' is malformed: " + reason
         | UnknownCard id -> "no such decision card: '" + id + "'"
         | DuplicateCard id -> "card id '" + id + "' is already taken — ids are permanent"
         | MalformedCard(id, reason) -> "card '" + id + "' is malformed: " + reason

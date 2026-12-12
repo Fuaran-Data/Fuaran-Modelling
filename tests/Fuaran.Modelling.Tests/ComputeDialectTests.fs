@@ -655,4 +655,48 @@ let outputObligationTests =
               match Seam.checkCriteria ComputeDialect.dialect [ c ] with
               | [ UndeclaredQuantity("c1", "estimate", []) ] -> ()
               | other -> failtestf "expected one undeclared-quantity refusal, got %A" other
+          }
+
+          test "partial-literal GlmControl out-of-range and non-finite ridge pack are refused" {
+              let baseSpec: ComputeSpec =
+                  { Regressors = []
+                    Fit = FitSpec.ols "y" [ "x", Col "x" ] }
+
+              let badMaxIterSpec =
+                  { baseSpec with
+                      Fit =
+                          { baseSpec.Fit with
+                              Control =
+                                  { MaxIter = Fuaran.Compute.Slot.Lit 0
+                                    Tol = Fuaran.Compute.Slot.Param "tol" } } }
+
+              let findings = ComputeDialect.validate badMaxIterSpec
+
+              Expect.isTrue
+                  (findings |> List.exists (fun f -> f.Code = "CMP-CONTROL-OUT-OF-RANGE"))
+                  "partial literal maxIter=0 caught"
+
+              let badTolSpec =
+                  { baseSpec with
+                      Fit =
+                          { baseSpec.Fit with
+                              Control =
+                                  { MaxIter = Fuaran.Compute.Slot.Param "maxIter"
+                                    Tol = Fuaran.Compute.Slot.Lit nan } } }
+
+              let tolFindings = ComputeDialect.validate badTolSpec
+
+              Expect.isTrue
+                  (tolFindings |> List.exists (fun f -> f.Code = "CMP-CONTROL-OUT-OF-RANGE"))
+                  "partial literal tol=nan caught"
+
+              let infRidge: Pack =
+                  { Id = "ridge-inf"
+                    Version = "1"
+                    Kind = ComputeDialect.ridgePackKind
+                    Body = "{\"penalty\":1e309}" }
+
+              match ComputeDialect.applyPack infRidge baseSpec with
+              | Error(MalformedPack _) -> ()
+              | other -> failtestf "infinite ridge penalty should be refused, got %A" other
           } ]

@@ -1050,6 +1050,7 @@ module Wire =
         | EndedAtCard -> Canonical.typed "endedAtCard" []
         | GrantBreach.Lapsed at -> Canonical.typed "lapsed" [ "at", JStr at ]
         | NestedMandate -> Canonical.typed "nestedMandate" []
+        | NotDelegable opKind -> Canonical.typed "notDelegable" [ "opKind", JStr opKind ]
 
     let decodeGrantBreach (el: JVal) : Result<GrantBreach, string> =
         res {
@@ -1071,6 +1072,9 @@ module Wire =
                 let! at = Decode.strField "at" el
                 return GrantBreach.Lapsed at
             | "nestedMandate" -> return NestedMandate
+            | "notDelegable" ->
+                let! opKind = Decode.strField "opKind" el
+                return NotDelegable opKind
             | other ->
                 return!
                     unknownTag
@@ -1082,7 +1086,8 @@ module Wire =
                           "budgetSpent"
                           "endedAtCard"
                           "lapsed"
-                          "nestedMandate" ]
+                          "nestedMandate"
+                          "notDelegable" ]
         }
 
     let encodeRoutineRefusal (r: RoutineRefusal) : JVal =
@@ -1428,6 +1433,7 @@ module Wire =
         | OutsideGrant(id, breach) ->
             Canonical.typed "outsideGrant" [ "mandateId", JStr id; "breach", encodeGrantBreach breach ]
         | Unconfirmed(id, card) -> Canonical.typed "unconfirmed" [ "mandateId", JStr id; "cardId", JStr card ]
+        | MalformedGrant(id, reason) -> Canonical.typed "malformedGrant" [ "mandateId", JStr id; "reason", JStr reason ]
         | UnknownCard id -> Canonical.typed "unknownCard" [ "cardId", JStr id ]
         | DuplicateCard id -> Canonical.typed "duplicateCard" [ "cardId", JStr id ]
         | MalformedCard(id, reason) -> Canonical.typed "malformedCard" [ "cardId", JStr id; "reason", JStr reason ]
@@ -1523,6 +1529,10 @@ module Wire =
                 let! id = Decode.strField "mandateId" el
                 let! card = Decode.strField "cardId" el
                 return Unconfirmed(id, card)
+            | "malformedGrant" ->
+                let! id = Decode.strField "mandateId" el
+                let! reason = Decode.strField "reason" el
+                return MalformedGrant(id, reason)
             | "unknownCard" ->
                 let! id = Decode.strField "cardId" el
                 return UnknownCard id
@@ -1583,6 +1593,7 @@ module Wire =
                           "neverDelegable"
                           "outsideGrant"
                           "unconfirmed"
+                          "malformedGrant"
                           "unknownCard"
                           "duplicateCard"
                           "malformedCard"

@@ -7,5 +7,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Fuaran.Modelling.Tests/Fuaran.Modelling.Tests.fsproj" />
+    <Project Path="tests/Fuaran.Modelling.FableScope/Fuaran.Modelling.FableScope.fsproj" />
   </Folder>
 </Solution>

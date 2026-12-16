@@ -303,7 +303,7 @@ module Session =
             Error(
                 PolicyBlocked
                     { Subject = subject
-                      Attempted = Capability.encode (MayEmit(Op.kind op))
+                      Attempted = Fuaran.Modelling.Capability.encode (MayEmit(Op.kind op))
                       Reason = "must be submitted through " + path + ", not Session.submitGoverned"
                       Allowed = Policy.allowed subject policy }
             )

@@ -1111,7 +1111,8 @@ module Contract =
             (if List.isEmpty leaks then
                  sprintf "%d capabilities, all refused by the empty policy" (List.length caps)
              else
-                 "leaked: " + (leaks |> List.map Capability.encode |> String.concat ", "))
+                 "leaked: "
+                 + (leaks |> List.map Fuaran.Modelling.Capability.encode |> String.concat ", "))
 
     /// A refusal enumerates alternatives: whatever a subject IS granted appears in the
     /// refusal it gets for something else. A refusal a caller cannot act on is a bug in

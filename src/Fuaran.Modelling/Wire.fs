@@ -3076,7 +3076,12 @@ module Wire =
     let encodeDirective (d: Directive) : JVal =
         JObj
             [ "subject", JStr d.Subject
-              "capabilities", JArr(d.Capabilities |> Set.toList |> List.map (Capability.encode >> JStr)) ]
+              "capabilities",
+              JArr(
+                  d.Capabilities
+                  |> Set.toList
+                  |> List.map (Fuaran.Modelling.Capability.encode >> JStr)
+              ) ]
 
     let decodeDirective (el: JVal) : Result<Directive, string> =
         res {
@@ -3087,7 +3092,7 @@ module Wire =
                 capTexts
                 |> List.fold
                     (fun acc t ->
-                        match acc, Capability.tryParse t with
+                        match acc, Fuaran.Modelling.Capability.tryParse t with
                         | Error e, _ -> Error e
                         | Ok xs, Ok c -> Ok(c :: xs)
                         | Ok _, Error e -> Error e)

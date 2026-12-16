@@ -348,6 +348,17 @@ Taken together `0.9.0` is a **breaking** release, the minor after `0.8.0`: D58 a
 public function accepts, and D58 adds cases to `GrantBreach`, `Rejection` and `GrantRefusal`. `0.9.0` is
 ready to tag.
 
+### `0.9.1`
+
+A patch past tagged `v0.9.0`
+([D61](DECISIONS.md#d61--a-name-the-manager-means-as-its-own-is-qualified-where-a-substrate-namespace-could-shadow-it-and-a-build-checks-the-fable-scope)).
+`0.9.0`'s `fable/` sources did not compile in a Fable project that also referenced `Fuaran.Core.Function`,
+because a bare `Capability` resolved to the substrate's type of that name. The manager now names its own
+`Capability` in full wherever a file opens `Fuaran.Core`, and a build-only project compiles the sources
+against every `Fuaran.Core.*` and `Fuaran.Compute.*` package that ships `fable/`, so the gate catches that
+class on .NET. No public type, signature, byte or hash moves; the seam tag stays at 1.6. `0.9.1` is ready
+to tag.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

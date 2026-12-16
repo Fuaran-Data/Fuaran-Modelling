@@ -811,7 +811,7 @@ module Promotion =
 
     /// The capabilities a subject needs to run the whole procedure on one line: fork, annotate,
     /// declare, assent, and speak as the line's party.
-    let capabilities (line: ModelLine) : Capability list =
+    let capabilities (line: ModelLine) : Fuaran.Modelling.Capability list =
         [ MayEmit ForkKind
           MayEmit AnnotateKind
           MayEmit DeclareKind

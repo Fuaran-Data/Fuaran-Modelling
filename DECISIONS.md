@@ -2078,3 +2078,32 @@ to the same answer over one table. No other source changed, and no byte any writ
 signature moves, and no persisted byte or hash changes. The dependency floor is Core's to classify,
 and a consumer matching `ColumnType` exhaustively meets Core 0.48.0's `Int64Type` through it. It rides
 the `0.9.0` draft, which is untagged and which no public consumer pins. The seam tag stays at `1.6`.
+
+## D61 — A name the manager means as its own is qualified where a substrate namespace could shadow it, and a build checks the Fable scope
+
+`0.9.0` shipped its sources under `fable/` (D60), and they did not compile beside `Fuaran.Core.Function`.
+Fable compiles every package's sources as one project, so after `open Fuaran.Core` the bare name
+`Capability` in `Promotion.capabilities` resolved to `Fuaran.Core.Capability`, the function registry's
+record, not the manager's own union, and the list below it failed with FS0001. The .NET build never saw
+it, because this package references five `Fuaran.Core.*` packages and `Fuaran.Core.Function` is not one
+of them; neither did the Fable proof of `0.9.0`, whose consumer referenced only this package.
+
+**The fix qualifies the name.** `Promotion.capabilities` is annotated `Fuaran.Modelling.Capability list`,
+and the three files that open `Fuaran.Core` and call the module (`Contract`, `Session`, `Wire`) call
+`Fuaran.Modelling.Capability.encode` and `.tryParse`. Those calls resolved correctly, because no
+substrate module named `Capability` has an `encode` or a `tryParse`, but a substrate release that added
+one of the same type would take them silently. Nothing else moved: the signature is the type it always
+was, and no byte or hash any writer produces changed.
+
+**The check is a build.** `tests/Fuaran.Modelling.FableScope` compiles the manager's sources by link, in
+the manager's order and with `FABLE_COMPILER` defined, against every `Fuaran.Core.*` and
+`Fuaran.Compute.*` package that ships `fable/` at the pinned versions. It sits in the solution the gate
+builds, so a shadowing that changes a type fails the gate on .NET, which is the class this defect
+belonged to. It is not packed and never runs, and it refuses to build if its source list and the
+manager's disagree, so a new file cannot go unchecked. A shadowing that resolves to a substrate member of
+the same type is not a type error and this check cannot see it; the names this package shares with the
+substrate namespace (`Capability`, `LawResult`, `Policy`, `Query`, `Rejection`) were read against the
+substrate modules of the same names at `0.48.0`, and none of the members the manager calls exists there.
+
+**Stability.** A patch: no public type, signature, persisted byte or hash changes, and the seam tag stays
+at `1.6`. `0.9.1` is the first build whose `fable/` sources compile beside the whole substrate.

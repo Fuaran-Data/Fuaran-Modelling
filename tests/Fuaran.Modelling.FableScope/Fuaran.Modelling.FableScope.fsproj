@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Fable scope check. Fable compiles every package's `fable/` sources as one project, so a name
+  Fuaran.Modelling means as its own can resolve to a same-named type of any other Fuaran.Core.* or
+  Fuaran.Compute.* package the consumer also references; the .NET build of Fuaran.Modelling never
+  sees that, because it references five of them. This project compiles the same sources, in the same
+  order, with FABLE_COMPILER defined and every Fuaran.Core.* and Fuaran.Compute.* package that ships
+  `fable/` at the pinned versions referenced, so any shadowing fails a plain .NET build (D61).
+  It is never packed and is never run.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <DefineConstants>$(DefineConstants);FABLE_COMPILER</DefineConstants>
+    <WarningsAsErrors>FS0025;$(WarningsAsErrors)</WarningsAsErrors>
+    <ModellingProject>..\..\src\Fuaran.Modelling\Fuaran.Modelling.fsproj</ModellingProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Fuaran.Modelling\Routines.fs" Link="Routines.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Criteria.fs" Link="Criteria.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Types.fs" Link="Types.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Ops.fs" Link="Ops.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Grants.fs" Link="Grants.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Decisions.fs" Link="Decisions.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Reducer.fs" Link="Reducer.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Policy.fs" Link="Policy.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Forest.fs" Link="Forest.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Assent.fs" Link="Assent.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Backend.fs" Link="Backend.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Vintage.fs" Link="Vintage.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Selection.fs" Link="Selection.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Wire.fs" Link="Wire.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Session.fs" Link="Session.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Promotion.fs" Link="Promotion.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\SpecificationDocument.fs" Link="SpecificationDocument.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Recreate.fs" Link="Recreate.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\ReadableView.fs" Link="ReadableView.fs" />
+    <Compile Include="..\..\src\Fuaran.Modelling\Contract.fs" Link="Contract.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <PackageReference Include="Fuaran.Core.AiSurface" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Column" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Conformance" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.ContentAddress" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Function" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Idl" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Observer" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Ops" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.OpStream" />
+    <PackageReference Include="Fuaran.Core.OpStream.Dag" />
+    <PackageReference Include="Fuaran.Core.Projection" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Propagation" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Query" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Relation" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Text" />
+    <PackageReference Include="Fuaran.Core.Tree" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Unit" />
+    <PackageReference Include="Fuaran.Core.Validator" VersionOverride="$(FuaranCoreVersion)" />
+    <PackageReference Include="Fuaran.Core.Wire" />
+    <PackageReference Include="Fuaran.Compute.ColumnOps" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.Conformance" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.DataFrame" />
+    <PackageReference Include="Fuaran.Compute.Distributions" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.Elementary" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.GeometricAlgebra" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.GeometricAlgebraOps" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.LinearAlgebra" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.PipelineQuery" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.PipelineTree" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.Regression" />
+    <PackageReference Include="Fuaran.Compute.Solvers" VersionOverride="$(FuaranComputeVersion)" />
+  </ItemGroup>
+  <!-- The sources above are the manager's, in its order; a file added there and not here would go
+       unchecked, so the build refuses until the two lists agree. -->
+  <Target Name="CheckModellingSourcesMatch" BeforeTargets="CoreCompile">
+    <XmlPeek XmlInputPath="$(ModellingProject)" Query="/Project/ItemGroup/Compile/@Include">
+      <Output TaskParameter="Result" ItemName="ModellingSource" />
+    </XmlPeek>
+    <ItemGroup>
+      <ScopeSource Include="@(Compile->'%(Link)')" Condition="'%(Compile.Link)' != ''" />
+    </ItemGroup>
+    <Error Condition="'@(ModellingSource)' != '@(ScopeSource)'"
+           Text="The Fable scope check compiles [@(ScopeSource)] but Fuaran.Modelling compiles [@(ModellingSource)]; list the same sources in the same order." />
+  </Target>
+</Project>

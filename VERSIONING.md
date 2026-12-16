@@ -15,9 +15,14 @@ So they move together, always.
 
 The fourth package, the Compute dialect, joins the same version for the same reason: it implements the
 seam, and a dialect certified against one build of the seam's conformance pack and published beside
-another is a combination nobody tested. It is the only package here with a second producer behind it,
-so its Compute pin is a separate property (`FuaranComputeVersion`) and moves on its own terms
-([D45](DECISIONS.md#d45--the-compute-dialect-ships-here-compute-enters-through-it-alone-and-its-spec-hash-is-the-pipeline-hash)).
+another is a combination nobody tested. It is the only package here with producers beyond Core
+behind it, so its Compute pins are separate properties and move on their own terms
+([D45](DECISIONS.md#d45--the-compute-dialect-ships-here-compute-enters-through-it-alone-and-its-spec-hash-is-the-pipeline-hash)):
+one per producing repository ([D62](DECISIONS.md#d62--the-compute-pins-are-one-property-per-producing-repository-and-there-are-three)).
+`FuaranComputeVersion` carries `Fuaran.Compute.DataFrame`; `FuaranComputeMathVersion` carries the
+pinned mathematics (`Fuaran.Compute.Solvers`, `Elementary`, `Distributions`, `LinearAlgebra` and
+`Regression`); `FuaranComputeGeometricAlgebraVersion` carries `Fuaran.Compute.GeometricAlgebra` and
+`GeometricAlgebraOps`, which only the Fable scope check reads.
 
 ## 0.x posture
 

@@ -2107,3 +2107,22 @@ substrate modules of the same names at `0.48.0`, and none of the members the man
 
 **Stability.** A patch: no public type, signature, persisted byte or hash changes, and the seam tag stays
 at `1.6`. `0.9.1` is the first build whose `fable/` sources compile beside the whole substrate.
+
+## D62 — The Compute pins are one property per producing repository, and there are three
+
+D45 named the Compute pins as one property, `FuaranComputeVersion`, under the rule of one version property
+per producing repository. The rule stands; the count changed. From `0.55.0` the pinned mathematics
+(`Fuaran.Compute.Solvers`, `Elementary`, `Distributions`, `LinearAlgebra` and `Regression`) and the
+geometric algebra (`Fuaran.Compute.GeometricAlgebra` and `GeometricAlgebraOps`) ship from repositories of
+their own, under the same ids and on their own version lines, so a single property would name a version
+one of the three producers never emits (Phase 806).
+
+**Three properties, one per producer.** `FuaranComputeVersion` (`0.53.0`) carries `Fuaran.Compute.DataFrame`.
+`FuaranComputeMathVersion` (`0.55.0`) carries the five mathematics ids; `Fuaran.Modelling.Compute` references
+`Regression` through it. `FuaranComputeGeometricAlgebraVersion` (`0.55.0`) carries the two geometric algebra
+ids, which only `tests/Fuaran.Modelling.FableScope` reads (D61). Every one of the three is built on the Core
+line `FuaranCoreVersion` names, so the families still resolve one Core. The dependency rule of D45 is
+unchanged: Compute enters through `Fuaran.Modelling.Compute` and nowhere else.
+
+**Stability.** A dependency-pin move only: no public type, signature, persisted byte or hash changes, and
+`<Version>` does not move. The seam tag stays at `1.6`.

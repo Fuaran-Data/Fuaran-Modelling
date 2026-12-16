@@ -5,11 +5,12 @@
          published release, so every package here restores from nuget.org and nowhere else. -->
     <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
     <!-- One property for the Fuaran.Compute.* packages the compute repository produces, the
-         second producing repository this repository pins (D45). 0.53.0 is built on Fuaran.Core
-         0.48.0, the line above, so the two families resolve one Core. A raise here moves
+         second producing repository this repository pins (D45). 0.54.0 is built on Fuaran.Core
+         0.48.0, the line above, so the two families resolve one Core, and on the mathematics at
+         0.55.0, the line below, so nothing here resolves the 0.53.0 mathematics (D63). A raise here moves
          FuaranCoreVersion to the Core line the new Compute names, in one change. Only
          Fuaran.Modelling.Compute references these packages. -->
-    <FuaranComputeVersion>0.53.0</FuaranComputeVersion>
+    <FuaranComputeVersion>0.54.0</FuaranComputeVersion>
     <!-- The pinned mathematics (Fuaran.Compute.Regression, LinearAlgebra, Elementary, Solvers,
          Distributions) and the geometric algebra (Fuaran.Compute.GeometricAlgebra / Ops) keep their
          Fuaran.Compute.* ids, but from 0.55.0 each ships from a repository of its own, on its own

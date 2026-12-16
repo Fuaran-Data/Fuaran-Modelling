@@ -2126,3 +2126,14 @@ unchanged: Compute enters through `Fuaran.Modelling.Compute` and nowhere else.
 
 **Stability.** A dependency-pin move only: no public type, signature, persisted byte or hash changes, and
 `<Version>` does not move. The seam tag stays at `1.6`.
+
+## D63 — The Compute pin moves to 0.54.0, and one mathematics resolves
+
+`FuaranComputeVersion` moves from `0.53.0` to `0.54.0`, the first Compute release that takes the pinned
+mathematics by package. `0.53.0`'s `DataFrame` named `Regression` and `Distributions` at `0.53.0`, so under
+the pins of D62 a consumer of `Fuaran.Modelling.Compute` resolved some of the mathematics at `0.53.0` and some
+at `0.55.0`. `0.54.0` names both at `0.55.0`, so the whole chain is one version. The five packages Compute
+still produces move no public surface from `0.53.0`, and no source here changed.
+
+**Stability.** A dependency-pin move only: no public type, signature, persisted byte or hash changes, and
+`<Version>` does not move. The seam tag stays at `1.6`.

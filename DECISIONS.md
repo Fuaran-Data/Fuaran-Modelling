@@ -2033,3 +2033,48 @@ class is not `providerRefused` with `outcome-refusal-mismatch`, pinned by the ne
 In the types and behaviour the change is breaking: `Canonical.parse`, `Canonical.tryParseInt64Text`,
 `Minting.mint`/`canonicalise`, and `Codec.read`/`validateOutcome` tighten acceptance rules on non-RFC-8259
 inputs, `±2^53`, `"-0"`, depth > 64, and non-`providerRefused` outcome refusals. The seam tag stays at `1.6`.
+
+## D60 — The manager compiles under Fable, and the floor moves to Core 0.48.0 / Compute 0.53.0
+
+Three changes ride the `0.9.0` draft.
+
+**`Fuaran.Modelling` ships its sources under `fable/`.** A consumer compiled by Fable (to JavaScript,
+for a browser or Node) compiles the manager from source, beside the `lib/` assembly, in the shape the
+`Fuaran.Core.*` packages it references already ship. Two kinds of change made the sources compile and
+answer as .NET does:
+
+- **Every digest goes through the substrate's one portable SHA-256.** `Criteria.hash`,
+  `Grants.termsDigest`, `ShadowDiff.hash` and the specification document's digests called
+  `System.Security.Cryptography.SHA256`, which Fable does not have; they call `Hash.sha256Hex` from
+  `Fuaran.Core.Text`, and the document's size cap counts with `Hash.utf8ByteCount`. Both are byte
+  for byte the platform's answer on .NET, ill-formed surrogates included, so no hash moves, which the
+  contract pack's byte pins and the conformance corpus assert. `Fuaran.Core.Text` was already a
+  transitive dependency; it is named because this package now calls it.
+- **An instant written in UTC is read in UTC on both hosts.** Fable's parse reads the instant of an
+  explicit `Z` or `+00:00` correctly but reports the host's local offset, so the test that the offset
+  is zero made a grant's `AtInstant` expiry and a routine's transition order depend on the machine's
+  time zone and the season: on a host in British time, a summer instant was refused. Under Fable the
+  instant is taken in UTC once the designator is checked; on .NET the rule is unchanged. The rule now
+  has one implementation, `Routines.tryParseUtc`, which `Grants.tryParseUtc` delegates to, where it
+  had two copies.
+
+The other three packages stay .NET-only and ship no `fable/`. `Fuaran.Modelling.DialectSeam`
+recognises a dialect's optional obligations (D28) with interface type tests, which Fable compiles to
+`false`, so every optional obligation would silently read as declined; the remedy is a seam that asks
+a dialect for its obligations rather than testing its type, a contract change of its own.
+`Fuaran.Modelling.Execution`'s canonical number writer re-lays .NET's round-trip (`"R"`) rendering, and
+its string scanner uses `SearchValues`, neither of which Fable has; replacing them is a rewrite of the
+writer the corpus certifies, not a small fix. `Fuaran.Modelling.Compute` references both.
+
+**The floor moves to `Fuaran.Core 0.48.0` / `Fuaran.Compute 0.53.0`**, one pair, which resolve one
+Core. Crossing them cost one arm. Core 0.48.0 added `ColumnType.Int64Type`, and the Compute dialect's
+response check matched `ColumnType` exhaustively. The check exists to state what Compute's `Fit`
+refuses before a row is read (D45), and the pinned `Fit` refuses an `int64` response by name ("a
+response is int, float or decimal"): Core's 64-bit integer never widens to `float`. So
+`CMP-RESPONSE-TYPE` refuses an `int64` response too, and a test holds the dialect and Compute's own fit
+to the same answer over one table. No other source changed, and no byte any writer writes moved.
+
+**Stability.** Additive for a consumer of this repository: no public type gains a case or a field, no
+signature moves, and no persisted byte or hash changes. The dependency floor is Core's to classify,
+and a consumer matching `ColumnType` exhaustively meets Core 0.48.0's `Int64Type` through it. It rides
+the `0.9.0` draft, which is untagged and which no public consumer pins. The seam tag stays at `1.6`.

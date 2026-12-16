@@ -377,6 +377,34 @@ let tests =
                         "the walk knows the response's type"
                 }
 
+                test "a 64-bit integer response is refused, as Compute's own fit refuses it" {
+                    let spec: ComputeSpec =
+                        { Regressors = []
+                          Fit = FitSpec.ols "units" [ "price", Col "price" ] }
+
+                    let declared =
+                        { ComputeDeclaration.none with
+                            Source = Some [ Field.create "units" Int64Type; Field.create "price" FloatType ] }
+
+                    Expect.equal
+                        (codes (ComputeDialect.validateUnder declared spec))
+                        [ "CMP-RESPONSE-TYPE" ]
+                        "an int64 response is not one the fit reads"
+
+                    let units =
+                        match Column.ofCells "units" Int64Type [ Int64 1L; Int64 2L; Int64 3L ] with
+                        | Ok c -> c
+                        | Error e -> failtestf "column units: %A" e
+
+                    let data =
+                        { Schema = declared.Source.Value
+                          Columns = [ units; floatColumn "price" [ 1.0; 2.0; 4.0 ] ] }
+
+                    match DataFrame.evalPipeline [ Fit spec.Fit ] data with
+                    | Ok _ -> failtest "Compute fitted an int64 response; the validator no longer states its rule"
+                    | Error _ -> ()
+                }
+
                 test "a regressor step's own column is known to the walk" {
                     let spec: ComputeSpec =
                         { Regressors = [ Derive("log_price", ApplyFn(ScalarFn.Ln, [ Col "price" ])) ]

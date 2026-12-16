@@ -345,7 +345,20 @@ module Routines =
     let status (r: RoutineRef) (book: RoutineBook) : RoutineStatus option =
         resolve r book |> Result.toOption |> Option.map statusOf
 
-    let private tryParseUtc (s: string) : DateTimeOffset option =
+    /// A parsed instant that was written in UTC. Under Fable the parse reads the instant of an
+    /// explicit `Z` or `+00:00` correctly but reports the host's local offset in place of the
+    /// written one, so the offset test would make a grant's expiry depend on the machine's time
+    /// zone and season; the designator was already checked, so the instant is taken in UTC.
+    let private writtenInUtc (dto: DateTimeOffset) : DateTimeOffset option =
+#if FABLE_COMPILER
+        Some(dto.ToUniversalTime())
+#else
+        if dto.Offset = TimeSpan.Zero then Some dto else None
+#endif
+
+    /// Parse an ISO 8601 UTC timestamp with an explicit UTC designator (`Z` or `+00:00`). The one
+    /// reading of an instant the routine register and the grant rules share.
+    let internal tryParseUtc (s: string) : DateTimeOffset option =
         if String.IsNullOrWhiteSpace s then
             None
         else
@@ -356,7 +369,7 @@ module Routines =
                 None
             else
                 match DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) with
-                | true, dto when dto.Offset = TimeSpan.Zero -> Some dto
+                | true, dto -> writtenInUtc dto
                 | _ -> None
 
     let private compareInstant (a: string) (b: string) : int =

@@ -1,15 +1,15 @@
 <Project>
   <PropertyGroup>
-    <!-- One property for the Fuaran.Core.* family: the four packages below move as one version,
+    <!-- One property for the Fuaran.Core.* family: the five packages below move as one version,
          and a pin that names it once cannot leave one of them behind. The version is a tagged,
          published release, so every package here restores from nuget.org and nowhere else. -->
-    <FuaranCoreVersion>0.47.1</FuaranCoreVersion>
+    <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
     <!-- One property for the Fuaran.Compute.* family, the second producing repository this
-         repository pins (D45). 0.51.0 is built on Fuaran.Core 0.47.1, the line above, so the
+         repository pins (D45). 0.53.0 is built on Fuaran.Core 0.48.0, the line above, so the
          two families resolve one Core. A raise here moves FuaranCoreVersion to the Core line
          the new Compute names, in one change. Only Fuaran.Modelling.Compute references these
          packages. -->
-    <FuaranComputeVersion>0.51.0</FuaranComputeVersion>
+    <FuaranComputeVersion>0.53.0</FuaranComputeVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Fuaran.Modelling is FSharp.Core-only at runtime beyond the Fuaran.Core.* substrate;
@@ -47,10 +47,18 @@
          which builds on Core 0.46.0 so the two families resolve one Core. Crossing Core 0.41.0
          to 0.46.0 required no source change; crossing Compute 0.44.0 to 0.50.1 moved
          `GlmControl` from `Fuaran.Compute.LinearAlgebra` to `Fuaran.Compute.Regression`. No
-         byte any writer produces moved. -->
+         byte any writer produces moved.
+
+         0.48.0 (2026-12-16, D60): lifted alongside `FuaranComputeVersion` 0.51.0 -> 0.53.0, which
+         builds on Core 0.48.0. Crossing it cost one arm: `ColumnType` gained `Int64Type`, which the
+         Compute dialect's response check reads as Compute's `Fit` does, as not a response. No byte
+         any writer produces moved. -->
     <PackageVersion Include="Fuaran.Core.OpStream" Version="$(FuaranCoreVersion)" />
     <PackageVersion Include="Fuaran.Core.OpStream.Dag" Version="$(FuaranCoreVersion)" />
     <PackageVersion Include="Fuaran.Core.Wire" Version="$(FuaranCoreVersion)" />
+    <!-- The substrate's portable SHA-256 and UTF-8 byte count (D60), so the manager's digests
+         compile under Fable as well as .NET; already a transitive dependency of the three above. -->
+    <PackageVersion Include="Fuaran.Core.Text" Version="$(FuaranCoreVersion)" />
     <!-- The unit algebra (D39): the one package that gives a consumer units without columns,
          FSharp.Core-only, so the manager's dependency rule (Core and nothing else) holds. It
          first ships at 0.37.0, which is why the three pins above moved with it — one version

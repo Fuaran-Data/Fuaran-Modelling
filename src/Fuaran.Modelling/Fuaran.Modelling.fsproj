@@ -60,8 +60,20 @@
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
   </ItemGroup>
+  <!-- Fable source distribution (D60): the F# sources and this project file ship under `fable/`
+       beside the `lib/` assembly, so a Fable-compiled consumer compiles this package from source.
+       Every package it references ships its own `fable/`. -->
+  <ItemGroup>
+    <Content Include="$(MSBuildProjectFile)" PackagePath="fable\" />
+    <Content Include="*.fs" PackagePath="fable\" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Core" />
+    <!-- SHA-256 and the UTF-8 byte count, through the substrate's one portable implementation
+         (`Hash.sha256Hex`, `Hash.utf8ByteCount`), byte for byte the platform's answer on .NET and
+         the same answer under Fable (D60). It already arrived transitively; it is named because
+         this package now calls it. -->
+    <PackageReference Include="Fuaran.Core.Text" />
     <PackageReference Include="Fuaran.Core.OpStream" />
     <PackageReference Include="Fuaran.Core.OpStream.Dag" />
     <PackageReference Include="Fuaran.Core.Wire" />

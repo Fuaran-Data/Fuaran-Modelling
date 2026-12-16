@@ -419,13 +419,8 @@ module Criteria =
     /// criterion — its force and its source included, because a set that judges differently
     /// is a different set.
     let hash (criteria: Criterion list) : string =
-        let bytes =
-            Canonical.write Rendering.CrossHost (JArr(canonicalOrder criteria |> List.map encodeCriterion))
-            |> System.Text.Encoding.UTF8.GetBytes
-
-        System.Security.Cryptography.SHA256.HashData bytes
-        |> Array.map (fun b -> b.ToString "x2")
-        |> String.concat ""
+        Canonical.write Rendering.CrossHost (JArr(canonicalOrder criteria |> List.map encodeCriterion))
+        |> Hash.sha256Hex
 
     // ---- declaration checks --------------------------------------------------
 

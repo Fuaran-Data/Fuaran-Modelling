@@ -4,7 +4,6 @@
 namespace Fuaran.Modelling
 
 open System
-open System.Globalization
 open Fuaran.Core
 
 // ============================================================================
@@ -142,19 +141,7 @@ module Grants =
     let confirmOption = "confirm"
 
     /// Parse an ISO 8601 UTC timestamp with explicit UTC designator (`Z` or `+00:00`).
-    let tryParseUtc (s: string) : DateTimeOffset option =
-        if String.IsNullOrWhiteSpace s then
-            None
-        else
-            let trimmed = s.Trim()
-            let hasUtcDesignator = trimmed.EndsWith "Z" || trimmed.EndsWith "+00:00"
-
-            if not hasUtcDesignator then
-                None
-            else
-                match DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) with
-                | true, dto when dto.Offset = TimeSpan.Zero -> Some dto
-                | _ -> None
+    let tryParseUtc (s: string) : DateTimeOffset option = Routines.tryParseUtc s
 
     /// Canonical SHA-256 digest of a grant's terms (excluding its confirmation card id), used to
     /// bind a confirmation card single-use to one grant's exact terms.
@@ -178,14 +165,7 @@ module Grants =
                   "budget", JObj [ "fits", JInt t.Budget.Fits; "computeClass", JStr t.Budget.ComputeClass ]
                   "expiry", expiryJ ]
 
-        let bytes =
-            Canonical.write Rendering.CrossHost payload
-            |> System.Text.Encoding.UTF8.GetBytes
-
-        "sha256:"
-        + (System.Security.Cryptography.SHA256.HashData bytes
-           |> Array.map (fun b -> b.ToString "x2")
-           |> String.concat "")
+        "sha256:" + Hash.sha256Hex (Canonical.write Rendering.CrossHost payload)
 
     /// The `TakeAction` payload a confirmation card's `confirm` option must carry to bind it to
     /// these grant terms.

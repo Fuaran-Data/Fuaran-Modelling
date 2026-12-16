@@ -259,11 +259,16 @@ module ComputeDialect =
         | Slot.Lit v -> Some v
         | Slot.Param _ -> None
 
+    /// A type the pinned Compute's `Fit` reads as a response. It mirrors Compute's own rule, which
+    /// is what makes `CMP-RESPONSE-TYPE` a statement of what Compute refuses rather than an
+    /// opinion: a 64-bit integer column is refused there ("a response is int, float or decimal"),
+    /// because an int64 never widens to float, so it is refused here too.
     let private isNumeric (t: ColumnType) : bool =
         match t with
         | IntType
         | FloatType
         | DecimalType -> true
+        | Int64Type
         | BoolType
         | StringType
         | DateType

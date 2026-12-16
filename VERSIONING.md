@@ -328,6 +328,26 @@ The seam tag stays at 1.6. The draft also raises the dependency floor to `Fuaran
 `Fuaran.Compute 0.51.0` so every package resolves the latest published pair, and moves per-version
 changelog prose out of `Directory.Build.props` into this file.
 
+The same draft then carries the execution tier's alignment with the specification's minting and parsing
+rules
+([D59](DECISIONS.md#d59--align-canonical-json-sha256-v1-253---1-strict-rfc-8259-parsing-64-level-depth-cap-and-fitoutcomerefusal-rules)):
+the safe-integer domain is `±(2^53 - 1)`, `Canonical.parse` is strict RFC 8259 with a 64-level depth cap,
+`"-0"` is not a canonical `int64`, and an outcome's `refusal` must be `providerRefused`. It is breaking in
+behaviour: each tightens what `Fuaran.Modelling.Execution` accepts. It rides the draft on the reasoning
+above.
+
+The draft closes with Fable and the `Fuaran.Core 0.48.0` / `Fuaran.Compute 0.53.0` floor
+([D60](DECISIONS.md#d60--the-manager-compiles-under-fable-and-the-floor-moves-to-core-0480--compute-0530)).
+`Fuaran.Modelling` ships its sources under `fable/`, and its digests go through the substrate's portable
+SHA-256, which is byte for byte the platform's; the other three packages stay .NET-only, for the reasons
+D60 gives. The Compute dialect refuses an `int64` response, as Compute's `Fit` does. For a consumer of
+this repository the change is additive: no type gains a case or a field, no signature moves and no byte
+or hash moves. The seam tag stays at 1.6.
+
+Taken together `0.9.0` is a **breaking** release, the minor after `0.8.0`: D58 and D59 each tighten what a
+public function accepts, and D58 adds cases to `GrantBreach`, `Rejection` and `GrantRefusal`. `0.9.0` is
+ready to tag.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

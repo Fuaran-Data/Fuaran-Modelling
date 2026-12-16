@@ -493,6 +493,13 @@ Four packages, versioned together:
 A consumer takes `Fuaran.Modelling.DialectSeam` to write a dialect; it brings the manager and the
 execution tier with it. `Fuaran.Modelling.Compute` is the only package that depends on
 Fuaran.Compute, so a consumer that does not take it never restores Compute.
+
+From 0.9.0 `Fuaran.Modelling` also ships its F# sources under `fable/`, so a Fable-compiled consumer
+(JavaScript, in a browser or under Node) compiles the manager from source; a history it writes, and
+every hash in it, is byte for byte the one a .NET host writes. The other three are .NET-only for now:
+the seam recognises a dialect's optional obligations by interface type tests, which Fable cannot
+make, and the execution tier's canonical number writer reads .NET's round-trip formatting
+([D60](DECISIONS.md#d60--the-manager-compiles-under-fable-and-the-floor-moves-to-core-0480--compute-0530)).
 `pwsh ./pack-all.ps1` packs all four into a local folder feed for inner-loop consumption
 (`-Feed <path>` to choose one). A release is a `v*` tag: the publish workflow packs all four at the
 tagged version and pushes them to nuget.org. Why one version covers

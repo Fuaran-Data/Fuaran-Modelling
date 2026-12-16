@@ -333,12 +333,7 @@ module SpecificationDocument =
 
     // ---- codec ---------------------------------------------------------------
 
-    let private sha256 (text: string) : string =
-        "sha256:"
-        + (System.Text.Encoding.UTF8.GetBytes text
-           |> System.Security.Cryptography.SHA256.HashData
-           |> Array.map (fun b -> b.ToString "x2")
-           |> String.concat "")
+    let private sha256 (text: string) : string = "sha256:" + Hash.sha256Hex text
 
     let private optSize (name: string) (n: int64 option) : (string * JVal) list =
         match n with
@@ -976,7 +971,7 @@ module SpecificationDocument =
                             |> Option.map (fun o -> o.ArtifactRef)
                             |> Option.filter (fun a -> a <> "") } }
 
-                let bytes = System.Text.Encoding.UTF8.GetByteCount(render doc)
+                let bytes = int (Hash.utf8ByteCount (render doc))
 
                 if bytes > limits.BytesPerDocument then
                     Error [ DocumentOverCap(bytes, limits.BytesPerDocument) ]

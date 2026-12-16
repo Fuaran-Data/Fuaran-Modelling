@@ -397,11 +397,7 @@ module ShadowDiff =
         Canonical.write Rendering.CrossHost (encode d)
 
     /// SHA-256 over the canonical bytes, `sha256:`-prefixed lowercase hex.
-    let hash (d: ShadowDiff) : string =
-        "sha256:"
-        + (System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(render d))
-           |> Array.map (fun b -> b.ToString "x2")
-           |> String.concat "")
+    let hash (d: ShadowDiff) : string = "sha256:" + Hash.sha256Hex (render d)
 
 [<RequireQualifiedAccess>]
 module PromotionRule =

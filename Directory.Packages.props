@@ -4,12 +4,20 @@
          and a pin that names it once cannot leave one of them behind. The version is a tagged,
          published release, so every package here restores from nuget.org and nowhere else. -->
     <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
-    <!-- One property for the Fuaran.Compute.* family, the second producing repository this
-         repository pins (D45). 0.53.0 is built on Fuaran.Core 0.48.0, the line above, so the
-         two families resolve one Core. A raise here moves FuaranCoreVersion to the Core line
-         the new Compute names, in one change. Only Fuaran.Modelling.Compute references these
-         packages. -->
+    <!-- One property for the Fuaran.Compute.* packages the compute repository produces, the
+         second producing repository this repository pins (D45). 0.53.0 is built on Fuaran.Core
+         0.48.0, the line above, so the two families resolve one Core. A raise here moves
+         FuaranCoreVersion to the Core line the new Compute names, in one change. Only
+         Fuaran.Modelling.Compute references these packages. -->
     <FuaranComputeVersion>0.53.0</FuaranComputeVersion>
+    <!-- The pinned mathematics (Fuaran.Compute.Regression, LinearAlgebra, Elementary, Solvers,
+         Distributions) and the geometric algebra (Fuaran.Compute.GeometricAlgebra / Ops) keep their
+         Fuaran.Compute.* ids, but from 0.55.0 each ships from a repository of its own, on its own
+         version line (fuaran-core#806), so each has its own property. The mathematics is what
+         Fuaran.Modelling.Compute references beside DataFrame; the geometric algebra is read only by
+         the Fable scope check. -->
+    <FuaranComputeMathVersion>0.55.0</FuaranComputeMathVersion>
+    <FuaranComputeGeometricAlgebraVersion>0.55.0</FuaranComputeGeometricAlgebraVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Fuaran.Modelling is FSharp.Core-only at runtime beyond the Fuaran.Core.* substrate;
@@ -68,6 +76,6 @@
          the fit's iteration control (`GlmControl`, moved from LinearAlgebra to Regression in
          Compute 0.50.1). -->
     <PackageVersion Include="Fuaran.Compute.DataFrame" Version="$(FuaranComputeVersion)" />
-    <PackageVersion Include="Fuaran.Compute.Regression" Version="$(FuaranComputeVersion)" />
+    <PackageVersion Include="Fuaran.Compute.Regression" Version="$(FuaranComputeMathVersion)" />
   </ItemGroup>
 </Project>

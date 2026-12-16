@@ -62,15 +62,15 @@
     <PackageReference Include="Fuaran.Compute.ColumnOps" VersionOverride="$(FuaranComputeVersion)" />
     <PackageReference Include="Fuaran.Compute.Conformance" VersionOverride="$(FuaranComputeVersion)" />
     <PackageReference Include="Fuaran.Compute.DataFrame" />
-    <PackageReference Include="Fuaran.Compute.Distributions" VersionOverride="$(FuaranComputeVersion)" />
-    <PackageReference Include="Fuaran.Compute.Elementary" VersionOverride="$(FuaranComputeVersion)" />
-    <PackageReference Include="Fuaran.Compute.GeometricAlgebra" VersionOverride="$(FuaranComputeVersion)" />
-    <PackageReference Include="Fuaran.Compute.GeometricAlgebraOps" VersionOverride="$(FuaranComputeVersion)" />
-    <PackageReference Include="Fuaran.Compute.LinearAlgebra" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.Distributions" VersionOverride="$(FuaranComputeMathVersion)" />
+    <PackageReference Include="Fuaran.Compute.Elementary" VersionOverride="$(FuaranComputeMathVersion)" />
+    <PackageReference Include="Fuaran.Compute.GeometricAlgebra" VersionOverride="$(FuaranComputeGeometricAlgebraVersion)" />
+    <PackageReference Include="Fuaran.Compute.GeometricAlgebraOps" VersionOverride="$(FuaranComputeGeometricAlgebraVersion)" />
+    <PackageReference Include="Fuaran.Compute.LinearAlgebra" VersionOverride="$(FuaranComputeMathVersion)" />
     <PackageReference Include="Fuaran.Compute.PipelineQuery" VersionOverride="$(FuaranComputeVersion)" />
     <PackageReference Include="Fuaran.Compute.PipelineTree" VersionOverride="$(FuaranComputeVersion)" />
     <PackageReference Include="Fuaran.Compute.Regression" />
-    <PackageReference Include="Fuaran.Compute.Solvers" VersionOverride="$(FuaranComputeVersion)" />
+    <PackageReference Include="Fuaran.Compute.Solvers" VersionOverride="$(FuaranComputeMathVersion)" />
   </ItemGroup>
   <!-- The sources above are the manager's, in its order; a file added there and not here would go
        unchecked, so the build refuses until the two lists agree. -->

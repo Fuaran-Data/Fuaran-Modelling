@@ -639,7 +639,8 @@ module Pruning =
                               CriteriaHash = r.Hash
                               Fit = o.Key
                               Value = row.Value
-                              Margin = row.Margin }
+                              Margin = row.Margin
+                              Quantity = row.Quantity }
 
                         Ok(
                             curate

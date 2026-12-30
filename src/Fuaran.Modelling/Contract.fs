@@ -882,6 +882,26 @@ module Contract =
 
     // ---- byte pins -----------------------------------------------------------
 
+    /// A kill by a hard criterion (D51), whose grounds name the quantity its row read or do not.
+    let private criterionKill (quantity: QuantityRef option) : ExplorationOp =
+        Curate
+            { StateId = "d"
+              Record =
+                { Verdict =
+                    KillByCriterion
+                        { CriterionId = "share-positive"
+                          CriteriaHash = "aca44c594a99576fc17dbc75e6469a30fd3d3e9d7397c81c2e3a45bd2ae23eda"
+                          Fit =
+                            { snapshot.Key with
+                                SpecHash = "h-d"
+                                DatasetVersion = "ds-1" }
+                          Value = Some(Scalar -0.25)
+                          Margin = Some -0.25
+                          Quantity = quantity }
+                  Reason = "killed by the hard criterion 'share-positive'; reachable through a remedy for it"
+                  CuratedBy = "curator"
+                  CuratedAt = "t2" } }
+
     /// Canonical bytes pinned as literals — the one check that catches a silent encoder
     /// change. A round-trip test passes happily when BOTH sides move together; only a
     /// literal notices that the bytes on the wire are no longer the bytes they were.
@@ -1074,7 +1094,21 @@ module Contract =
                       { outputRecord with
                           Rescored = Some "the routine was re-validated" } }
           ),
-          "{\"$type\":\"rescore\",\"record\":{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"rescored\":\"the routine was re-validated\",\"scorecard\":{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"quantity\":{\"name\":\"estimate\"},\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]},\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}},\"stateId\":\"s1\"}" ]
+          "{\"$type\":\"rescore\",\"record\":{\"key\":{\"datasetVersion\":\"v1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h1\"},\"recordedAt\":\"2026-01-01T00:00:00Z\",\"rescored\":\"the routine was re-validated\",\"scorecard\":{\"criteriaHash\":\"4bb78ef9a916abddfe838670d943a32b65b6db2648de0c4700919cd7764ba03f\",\"rows\":[{\"criterionId\":\"c1\",\"force\":{\"$type\":\"hard\"},\"margin\":0.5,\"quantity\":{\"name\":\"estimate\"},\"source\":\"fixture-source\",\"strength\":\"typical\",\"value\":{\"$type\":\"scalar\",\"value\":0.5},\"verdict\":{\"$type\":\"pass\"}}]},\"snapshot\":{\"quantities\":[{\"name\":\"estimate\",\"value\":{\"$type\":\"scalar\",\"value\":0.5}}]}},\"stateId\":\"s1\"}"
+          // A kill by a hard criterion recorded before its grounds named a quantity (D66): the
+          // literal was written by the build before that member, and is still what it encodes to.
+          Wire.renderOp (criterionKill None),
+          "{\"$type\":\"curate\",\"record\":{\"curatedAt\":\"t2\",\"curatedBy\":\"curator\",\"grounds\":{\"criteriaHash\":\"aca44c594a99576fc17dbc75e6469a30fd3d3e9d7397c81c2e3a45bd2ae23eda\",\"criterionId\":\"share-positive\",\"fit\":{\"datasetVersion\":\"ds-1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h-d\"},\"margin\":-0.25,\"value\":{\"$type\":\"scalar\",\"value\":-0.25}},\"reason\":\"killed by the hard criterion 'share-positive'; reachable through a remedy for it\",\"verdict\":\"killByCriterion\"},\"stateId\":\"d\"}"
+          // The same kill naming the quantity its row read.
+          Wire.renderOp (
+              criterionKill (
+                  Some
+                      { Name = "share"
+                        Scope = "price"
+                        Unit = Some(unitOf "kg") }
+              )
+          ),
+          "{\"$type\":\"curate\",\"record\":{\"curatedAt\":\"t2\",\"curatedBy\":\"curator\",\"grounds\":{\"criteriaHash\":\"aca44c594a99576fc17dbc75e6469a30fd3d3e9d7397c81c2e3a45bd2ae23eda\",\"criterionId\":\"share-positive\",\"fit\":{\"datasetVersion\":\"ds-1\",\"providerId\":\"reference\",\"providerVersion\":\"1\",\"seed\":\"7\",\"specHash\":\"h-d\"},\"margin\":-0.25,\"quantity\":{\"name\":\"share\",\"scope\":\"price\",\"unit\":\"kg\"},\"value\":{\"$type\":\"scalar\",\"value\":-0.25}},\"reason\":\"killed by the hard criterion 'share-positive'; reachable through a remedy for it\",\"verdict\":\"killByCriterion\"},\"stateId\":\"d\"}" ]
 
     // ---- laws ----------------------------------------------------------------
 
@@ -1833,6 +1867,14 @@ module Contract =
 
     // ---- the indistinguishability laws ---------------------------------------
 
+    /// The key of a branch's fit on a vintage, in the indistinguishability fixture.
+    let private indistinguishabilityKey (state: StateId) (datasetVersion: string) : CompositeKey =
+        { SpecHash = "h-" + state
+          DatasetVersion = datasetVersion
+          Seed = "7"
+          ProviderId = "reference"
+          ProviderVersion = "1" }
+
     /// Four fitted branches on one vintage, three of them alternatives of the reference and
     /// one deliberately not.
     ///
@@ -1859,12 +1901,7 @@ module Contract =
             Annotate
                 { StateId = state
                   Snapshot =
-                    { Key =
-                        { SpecHash = "h-" + state
-                          DatasetVersion = v
-                          Seed = "7"
-                          ProviderId = "reference"
-                          ProviderVersion = "1" }
+                    { Key = indistinguishabilityKey state v
                       ArtifactRef = "ref:" + state + "-" + v
                       Diagnostics = Map.ofList [ "holdoutError", x ]
                       DiagnosticUnits =
@@ -1912,6 +1949,15 @@ module Contract =
     /// The indistinguishability fixture as the set law reads it: no reading states a unit.
     let private indistinguishabilityFixture () =
         indistinguishabilityFixtureIn (fun _ -> None)
+
+    /// A scoring op the laws' fixtures rely on, folded; a refusal is a defect in this file.
+    let private foldScoring (e: Exploration) (op: Result<ExplorationOp, ScoringRefusal>) : Exploration =
+        match op with
+        | Error r -> failwith (ScoringRefusal.describe r)
+        | Ok op ->
+            match Reducer.apply op e with
+            | Ok e -> e
+            | Error r -> failwith (Rejection.describe r)
 
     /// An undeclared margin yields no set; a declared one yields exactly the branches within
     /// it; and only genuine alternatives are eligible.
@@ -2239,12 +2285,7 @@ module Contract =
 
         let e0 = indistinguishabilityFixture ()
 
-        let key (state: StateId) =
-            { SpecHash = "h-" + state
-              DatasetVersion = "v1"
-              Seed = "7"
-              ProviderId = "reference"
-              ProviderVersion = "1" }
+        let key (state: StateId) = indistinguishabilityKey state "v1"
 
         let reads (x: float) =
             { Quantities =
@@ -2266,28 +2307,21 @@ module Contract =
 
         let unreasoned = Scoring.register e0 set "" "curator" "t"
 
-        let fold (e: Exploration) (op: Result<ExplorationOp, ScoringRefusal>) =
-            match op with
-            | Error r -> failwith (ScoringRefusal.describe r)
-            | Ok op ->
-                match Reducer.apply op e with
-                | Ok e -> e
-                | Error r -> failwith (Rejection.describe r)
-
         let registered =
-            fold e0 (Scoring.register e0 set "the rules for this run" "curator" "t")
+            foldScoring e0 (Scoring.register e0 set "the rules for this run" "curator" "t")
 
         let judged =
             [ "reference", 1.0; "near", -1.0 ]
             |> List.fold
-                (fun e (state, x) -> fold e (Scoring.judge Criteria.noBaselines e state (key state) (reads x) "t"))
+                (fun e (state, x) ->
+                    foldScoring e (Scoring.judge Criteria.noBaselines e state (key state) (reads x) "t"))
                 registered
 
         let softOnly =
             let e =
-                fold e0 (Scoring.register e0 [ soft; reportOnly ] "soft rules" "curator" "t")
+                foldScoring e0 (Scoring.register e0 [ soft; reportOnly ] "soft rules" "curator" "t")
 
-            fold e (Scoring.judge Criteria.noBaselines e "near" (key "near") (reads -1.0) "t")
+            foldScoring e (Scoring.judge Criteria.noBaselines e "near" (key "near") (reads -1.0) "t")
 
         let setOf (e: Exploration) =
             match Indistinguishability.declare e "holdoutError" 0.05 EveryAlternative with
@@ -2326,6 +2360,101 @@ module Contract =
                      unreasoned
                      removedByHard
                      keptUnderSoft)
+
+    /// A kill by a hard criterion carries what its row read (D51, D66). Over a branch that fails
+    /// two hard criteria, one read over a single scoped quantity with a unit and one that orders
+    /// two scopes:
+    ///
+    ///   * the grounds' value, margin and quantity are the row's own, for both;
+    ///   * the first names its quantity, with its scope and unit, and the second names none, because
+    ///     its row read no one quantity;
+    ///   * each kill comes back from the wire as it was, the second writing no `quantity` key, and
+    ///     each folds to the grounds it was built with.
+    let criterionKillLaw () : LawResult =
+        let kg = Some(unitOf "kg")
+
+        let single =
+            { criterion with
+                Id = "single"
+                Scope = "price"
+                Unit = kg }
+
+        let ordered =
+            { criterion with
+                Id = "ordered"
+                Quantity = "share"
+                Expectation = Ordering [ "first"; "second" ] }
+
+        let quantity name scope unit value =
+            { Name = name
+              Scope = scope
+              Unit = unit
+              Value = Scalar value
+              Routine = None }
+
+        let reads =
+            { Quantities =
+                [ quantity "estimate" "price" kg -1.0
+                  quantity "share" "first" None 0.25
+                  quantity "share" "second" None 0.75 ] }
+
+        let e0 = indistinguishabilityFixture ()
+
+        let registered =
+            foldScoring e0 (Scoring.register e0 [ single; ordered ] "the rules for this run" "curator" "t")
+
+        let judged =
+            foldScoring
+                registered
+                (Scoring.judge Criteria.noBaselines registered "near" (indistinguishabilityKey "near" "v1") reads "t")
+
+        let rows =
+            Query.tryState "near" judged
+            |> Option.bind (Scoring.outputOn "v1")
+            |> Option.bind (fun o -> o.Scorecard)
+            |> Option.map (fun card -> card.Rows)
+            |> Option.defaultValue []
+
+        let failures =
+            [ for criterionId, expected in
+                  [ single.Id,
+                    Some
+                        { Name = "estimate"
+                          Scope = "price"
+                          Unit = kg }
+                    ordered.Id, None ] do
+                  match
+                      Pruning.killByCriterion judged "v1" "near" criterionId "curator" "t",
+                      rows |> List.tryFind (fun r -> r.CriterionId = criterionId)
+                  with
+                  | Ok(Curate { Record = { Verdict = KillByCriterion g } } as op), Some row ->
+                      if (g.Value, g.Margin, g.Quantity) <> (row.Value, row.Margin, row.Quantity) then
+                          yield sprintf "%s: the grounds %A are not the row's %A" criterionId g row
+
+                      if g.Quantity <> expected then
+                          yield sprintf "%s: named %A" criterionId g.Quantity
+
+                      let text = Wire.renderOp op
+
+                      if Wire.parseOp text <> Ok op then
+                          yield criterionId + ": the kill does not come back from the wire"
+
+                      if text.Contains "\"quantity\"" <> Option.isSome expected then
+                          yield criterionId + ": the wire's quantity key is not the grounds'"
+
+                      match Reducer.apply op judged with
+                      | Ok e when (Query.tryState "near" e |> Option.bind Query.criterionKill) = Some g -> ()
+                      | Ok _ -> yield criterionId + ": the fold does not hold the grounds"
+                      | Error r -> yield criterionId + ": " + Rejection.describe r
+                  | other, _ -> yield sprintf "%s: no kill was built: %A" criterionId other ]
+
+        law
+            "criterion-kill"
+            (List.isEmpty failures)
+            (if List.isEmpty failures then
+                 "the grounds carry the row's value, margin and quantity, on the wire and in the fold; a row that names no quantity gives a kill that names none"
+             else
+                 String.concat "; " failures)
 
     /// The model specification document (D47): the corpus passes against this build; a
     /// description given in another order writes the same bytes; the document's address is a
@@ -2731,6 +2860,7 @@ module Contract =
           gateUnitLaw ()
           seriesUnitLaw ()
           outputCriteriaLaw ()
+          criterionKillLaw ()
           specificationDocumentLaw ()
           promotionLaw ()
           routinesLaw () ]

@@ -183,6 +183,36 @@ let private catalogue: RemedyDeclaration list =
 let private killD (r: Run) : Run =
     step (orFail (Pruning.killByCriterion r.E "ds-1" "d" "sign" "curator" "t2")) r
 
+/// One branch, `d`, killed by a hard criterion over a quantity that has a scope and a unit.
+let private scopedKill () : Run =
+    let kg = Some(orFail (UnitText.tryParse "kg"))
+
+    let rule =
+        { criterion "share-positive" "share" (Sign Positive) Hard with
+            Scope = "price"
+            Unit = kg }
+
+    let snapshot =
+        { Quantities =
+            [ { Name = "share"
+                Scope = "price"
+                Unit = kg
+                Value = Scalar -0.25
+                Routine = None } ] }
+
+    let fitted =
+        steps [ seedOp "root"; forkOp "d" "root"; fit "d" "ds-1" "7" 0.3 true ] { E = Exploration.empty; Ops = [] }
+
+    let registered =
+        step (orFail (Scoring.register fitted.E [ rule ] "the rules for this run" "curator" "t0")) fitted
+
+    let judged =
+        step
+            (orFail (Scoring.judge Criteria.noBaselines registered.E "d" (key "d" "ds-1" "7") snapshot "t1"))
+            registered
+
+    step (orFail (Pruning.killByCriterion judged.E "ds-1" "d" "share-positive" "curator" "t2")) judged
+
 let private forkFrom (id: StateId) (from: StateId) = forkOp id from
 
 let private cherryPick (id: StateId) (source: StateId) (onto: StateId) =
@@ -367,11 +397,77 @@ let killTests =
                   Expect.equal k.CriterionId "sign" "the criterion"
                   Expect.equal k.Value (Some(Scalar -1.0)) "the value"
                   Expect.equal k.Margin (Some -1.0) "and its margin"
+
+                  Expect.equal
+                      k.Quantity
+                      (Some
+                          { Name = "estimate"
+                            Scope = ""
+                            Unit = None })
+                      "of the quantity the row names"
+
                   Expect.equal k.Fit (key "d" "ds-1" "7") "on the fit it was read on"
                   Expect.equal k.CriteriaHash (Scoring.current r.E |> Option.get).Hash "under the current set"
               | None -> failtest "no kill recorded"
 
               Expect.isTrue (Query.isKilled d) "killed"
+          }
+
+          test "a kill names the scope and unit of the quantity its row read" {
+              let r = scopedKill ()
+
+              Expect.equal
+                  (Query.tryState "d" r.E
+                   |> Option.bind Query.criterionKill
+                   |> Option.bind (fun k -> k.Quantity))
+                  (Some
+                      { Name = "share"
+                        Scope = "price"
+                        Unit = Some(orFail (UnitText.tryParse "kg")) })
+                  "the name, the scope and the unit"
+          }
+
+          test "a kill whose row names no quantity names none" {
+              // The same run with `a` not yet scored, then scored by a card from before a row named
+              // its quantity: the sign's row fails with a value, and nothing to say of what.
+              let r =
+                  steps
+                      ((fixture ()).Ops
+                       |> List.filter (function
+                           | Score s -> s.StateId <> "a"
+                           | _ -> true))
+                      { E = Exploration.empty; Ops = [] }
+
+              let snapshot = snapshotOf -1.0 0.5
+              let card = Criteria.evaluate Criteria.noBaselines rules snapshot
+
+              let unnamed =
+                  { card with
+                      Rows = card.Rows |> List.map (fun row -> { row with Quantity = None }) }
+
+              let r =
+                  step
+                      (orFail (
+                          Scoring.score
+                              r.E
+                              "a"
+                              { Key = key "a" "ds-1" "7"
+                                Snapshot = snapshot
+                                Scorecard = Some unnamed
+                                RecordedAt = "t2"
+                                Rescored = None }
+                      ))
+                      r
+
+              let op = orFail (Pruning.killByCriterion r.E "ds-1" "a" "sign" "curator" "t3")
+              let k = Query.tryState "a" (step op r).E |> Option.bind Query.criterionKill
+
+              Expect.equal
+                  (k |> Option.map (fun k -> k.Value, k.Quantity))
+                  (Some(Some(Scalar -1.0), None))
+                  "the value is carried, and the quantity is not guessed from the criterion"
+
+              Expect.isFalse ((Wire.renderOp op).Contains "\"quantity\"") "and no key is written"
           }
 
           test "a kill is refused without grounds" {
@@ -742,6 +838,37 @@ let replayTests =
                   let text = Wire.renderOp op
                   Expect.stringContains text "\"grounds\"" "the grounds are on the wire"
                   Expect.equal (Wire.parseOp text) (Ok op) "and come back"
+          }
+
+          // `fixtures/pre-quantity-kill-session.jsonl` was written by the build before a kill
+          // named its quantity (D66), from the ops `scopedKill` makes. Its node ids are the
+          // content hashes that build minted, so a kill that gained a key on the way through
+          // would fail the verification and the byte comparison.
+          test "a kill recorded before it named a quantity keeps its bytes and its hash" {
+              let stored =
+                  System.IO.Path.Combine(
+                      CorpusFixtures.repoRoot (),
+                      "tests",
+                      "Fuaran.Modelling.Tests",
+                      "fixtures",
+                      "pre-quantity-kill-session.jsonl"
+                  )
+                  |> System.IO.File.ReadAllText
+                  |> fun text -> text.Replace("\r\n", "\n")
+
+              match Session.ofJsonl hashFn stored with
+              | Error m -> failtestf "the persisted kill did not re-fold: %s" m
+              | Ok s ->
+                  let k = Query.tryState "d" s.Record |> Option.bind Query.criterionKill
+                  let now = Query.tryState "d" (scopedKill ()).E |> Option.bind Query.criterionKill
+
+                  Expect.isTrue (Session.verify hashFn s) "every stored content id still verifies"
+                  Expect.equal (Session.toJsonl s) stored "and every byte is the byte it was"
+
+                  Expect.equal
+                      k
+                      (now |> Option.map (fun g -> { g with Quantity = None }))
+                      "it is the kill this build records, less the quantity"
           }
 
           test "a bare curation keeps its bytes" {

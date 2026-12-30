@@ -390,6 +390,17 @@ tagged and no public consumer pins it, so the change rides the draft and does no
 D46 rode 0.8.0. `Conformance.pinnedManifestDigest` moves again, for seven added vectors; no existing
 vector, byte or hash moves, and the seam tag stays at 1.6.
 
+The same draft then carries the quantity a criterion kill rests on
+([D66](DECISIONS.md#d66--a-kill-by-a-hard-criterion-names-the-quantity-its-row-read-taken-from-the-row-and-never-worked-out)),
+and in the types that change is breaking. `CriterionKillGrounds` gains `Quantity: QuantityRef option`, so a
+full-literal construction of the grounds stops compiling until it states one, and `None` is what every kill
+recorded before it meant. `Contract` gains `criterionKillLaw`, and `Contract.laws` one entry. On the wire it is
+additive: `quantity` is a late member of the grounds, omitted when `None`, so a kill already recorded keeps its
+bytes and its hash. One behaviour follows: `Pruning.killByCriterion` now fills the member wherever the row
+names a quantity, so the op it builds for such a row has a key, and so a content hash, that the same call did
+not give before. It rides the draft on the reasoning above. Only `Fuaran.Modelling` changes, and the seam tag
+stays at 1.6.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

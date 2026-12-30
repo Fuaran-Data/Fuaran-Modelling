@@ -306,11 +306,17 @@ type OutputRecord =
 /// Why a hard criterion killed a branch (D51): the criterion, the set that judged it, the fit
 /// whose scorecard records the failure, and the value and margin that row read.
 type CriterionKillGrounds =
-    { CriterionId: string
-      CriteriaHash: string
-      Fit: CompositeKey
-      Value: QuantityValue option
-      Margin: float option }
+    {
+        CriterionId: string
+        CriteriaHash: string
+        Fit: CompositeKey
+        Value: QuantityValue option
+        Margin: float option
+        /// The quantity the row read, as the row names it (D66): its scope, and the unit the value
+        /// and margin are in. `None` where the row names none, and on a kill recorded before the
+        /// member existed; omitted on the wire then, so such a kill keeps its bytes.
+        Quantity: QuantityRef option
+    }
 
 /// Why a branch was set aside (D51): the explored alternative that dominates it, the axes it
 /// was compared on, the set whose scorecards were read and the vintage read.

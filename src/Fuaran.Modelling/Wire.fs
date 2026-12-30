@@ -2290,6 +2290,9 @@ module Wire =
                   "fit", encodeCompositeKey g.Fit ]
                 @ (g.Value |> Option.map (fun v -> "value", encodeQuantityValue v) |> Option.toList)
                 @ (g.Margin |> Option.map (fun m -> "margin", JFloat m) |> Option.toList)
+                @ (g.Quantity
+                   |> Option.map (fun q -> "quantity", encodeQuantityRef q)
+                   |> Option.toList)
             )
         | SetAside g ->
             grounds
@@ -2319,6 +2322,7 @@ module Wire =
                 let! fit = decodeCompositeKey fitEl
                 let! value = optField "value" decodeQuantityValue g
                 let! margin = optField "margin" Decode.asFloat g
+                let! quantity = optField "quantity" decodeQuantityRef g
 
                 return
                     KillByCriterion
@@ -2326,7 +2330,8 @@ module Wire =
                           CriteriaHash = criteriaHash
                           Fit = fit
                           Value = value
-                          Margin = margin }
+                          Margin = margin
+                          Quantity = quantity }
             }
         | "setAside" ->
             res {

@@ -2217,3 +2217,32 @@ A record that does cite a routine now projects to a document that says so, which
 change. It rides the untagged `0.10.0` draft. The manifest pin moves once, for seven added entries, and no
 existing vector, byte or hash moves. The manager's record and the seam are untouched, and the seam tag
 stays at `1.6`.
+
+## D66 — A kill by a hard criterion names the quantity its row read, taken from the row and never worked out
+
+D51 made a kill carry its grounds: the criterion, the set, the fit, and the value and margin the row read. D56
+then gave the row the quantity it read, with its scope and unit, and the grounds did not follow. A reader of a
+kill saw a bare number, and had to resolve the criterion in the registered set to learn what it measured,
+which is the join D56 removed for scorecards (Phase 128).
+
+**The grounds carry the row's own reference.** `CriterionKillGrounds.Quantity` is the `QuantityRef` D56
+defined, copied from the row by `killByCriterion` as the value and the margin already are. There is no second
+shape for the same three facts, and the unit it states is the unit of the value and margin beside it.
+
+**It is absent exactly where the row's is.** An ordering criterion reads several scopes and names no one
+quantity, and a row scored before D56 names none. Its kill names none either. The builder holds the
+criterion and could fill the gap from it, and does not: the reference is what the row read, not the
+criterion's restatement of what it should have read, and D56 forbids the guess to every reader.
+
+**The member is late.** The codec writes `quantity` in the grounds only when it is present, so a kill recorded
+before it decodes to grounds that name nothing and encodes to the bytes it had, and its content hash stands. A
+session log written by the build before this change is kept as a fixture and must verify, replay and
+re-serialise byte for byte, and the contract pack pins the same kill with the member and without it.
+
+**The pack states the promise.** The pack had no law for a prune. `criterion-kill` now holds that the grounds
+are the row's value, margin and quantity, on the wire and in the fold, for a row that names a quantity and for
+one that does not. The fold itself is unchanged: it holds the grounds it is given, as it did.
+
+**Stability.** Breaking in the types: `CriterionKillGrounds` gains a field. Additive on the wire. It rides the
+untagged `0.10.0` draft. The execution wire carries no curation, so nothing there moves, and the seam tag
+stays at `1.6`.

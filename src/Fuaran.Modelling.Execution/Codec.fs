@@ -29,10 +29,9 @@ namespace Fuaran.Modelling.Execution
 /// The stable identifiers for documents an implementation must refuse (§7.9).
 ///
 /// The class is normative; the wording of a refusal is not. Each maps to a §5.7 refusal
-/// a conformant executor emits, except the last two, which are pre-emit obligations: the
-/// document is never emitted, so no refusal ever crosses. `vintageContentRefMismatch`
-/// and `queryCursorInvalid` are never a reader's to report: no document provokes either, and
-/// an executor decides each against what it holds (§9.1.1).
+/// a conformant executor emits, except the two pre-emit obligations: the document is never
+/// emitted, so no refusal ever crosses. The last group is never a reader's to report: no
+/// document provokes any of them, and an executor decides each against what it holds (§9.1.1).
 [<RequireQualifiedAccess>]
 module RejectClass =
 
@@ -40,7 +39,6 @@ module RejectClass =
     let envelopeKindUnknown = "envelope-kind-unknown"
     let envelopeMalformed = "envelope-malformed"
     let vintageFormatInvalid = "vintage-format-invalid"
-    let vintageContentRefMismatch = "vintage-content-ref-mismatch"
     let submissionBatchEmpty = "submission-batch-empty"
     let submissionGateDirectionUnknown = "submission-gate-direction-unknown"
     let submissionGateDuplicate = "submission-gate-duplicate"
@@ -54,8 +52,8 @@ module RejectClass =
     let submissionGateUnitInvalid = "submission-gate-unit-invalid"
     let queryLimitOutOfRange = "query-limit-out-of-range"
     let queryStatusUnknown = "query-status-unknown"
-    let queryCursorInvalid = "query-cursor-invalid"
     let scoreOutputCollidesWithInput = "score-output-collides-with-input"
+
     let snapshotCompositeKeyMismatch = "snapshot-composite-key-mismatch"
     let snapshotUnitInvalid = "snapshot-unit-invalid"
     let snapshotIntervalInverted = "snapshot-interval-inverted"
@@ -76,6 +74,17 @@ module RejectClass =
 
     /// The executor's pre-emit obligation for a provider's refusal (§2, §5.7.1).
     let refusalProviderRefusedMalformed = "refusal-provider-refused-malformed"
+
+    // Decided against what the executor holds.
+    let vintageContentRefMismatch = "vintage-content-ref-mismatch"
+    let vintageNotFound = "vintage-not-found"
+    let submissionGateUnitMismatch = "submission-gate-unit-mismatch"
+    let submissionProviderUnknown = "submission-provider-unknown"
+    let submissionBudgetSpent = "submission-budget-spent"
+    let queryCursorInvalid = "query-cursor-invalid"
+    let scoreArtifactNotFound = "score-artifact-not-found"
+    let scoreInputUnavailable = "score-input-unavailable"
+    let scoreSurfaceUnavailable = "score-surface-unavailable"
 
 /// Unit text (§3.5): a unit crosses as the ONE canonical text of an admitted unit.
 ///

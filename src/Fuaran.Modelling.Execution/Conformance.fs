@@ -130,6 +130,12 @@ type ExecutorState =
         /// Pages the executor has returned: the outcomes it has registered, and the
         /// cursors it has issued.
         Pages: OutcomePage list
+        /// Outcomes it has registered whose provider reports each diagnostic in the unit the
+        /// outcome gives it, or in none.
+        Outcomes: FitOutcome list
+        /// What it said it held when it refused: the provider kinds it composes, its quota
+        /// and spend, a capability it does not compose. No other class appears here.
+        Refusals: Refusal list
     }
 
 /// One check: which vector it ran under, which obligation it checked, and whether
@@ -195,7 +201,7 @@ module Conformance =
     /// vectors, and re-pin in the same commit. A pin advanced by itself is a snapshot
     /// that has stopped being one.
     let pinnedManifestDigest =
-        "60d49c38bbc77ed1d7d6d483bf7e169009f99fdb5304917133173541936d2885"
+        "41a03f21ba861141cd995195439fff2e7e894fb225461de69903e7625ffb5033"
 
     /// The families this snapshot implements. A manifest naming one that is not here
     /// is a specification that grew a shape the mirror does not model.
@@ -573,7 +579,15 @@ module Conformance =
 
     /// Read a vector's stated documents into the state they describe.
     let private readState (load: Vector -> string) (state: Vector list) : Result<ExecutorState, string> =
-        (state, Ok { Resolutions = []; Pages = [] })
+        let nothing v what =
+            Error(v.Id + " is a " + what + ", which states nothing of an executor")
+
+        (state,
+         Ok
+             { Resolutions = []
+               Pages = []
+               Outcomes = []
+               Refusals = [] })
         ||> List.foldBack (fun v acc ->
             acc
             |> Result.bind (fun read ->
@@ -583,48 +597,160 @@ module Conformance =
                         { read with
                             Resolutions = r :: read.Resolutions }
                 | Ok(OutcomePageDoc p) -> Ok { read with Pages = p :: read.Pages }
-                | Ok other ->
-                    Error(
-                        v.Id
-                        + " is a "
-                        + Document.kindOf other
-                        + ", which states nothing of an executor"
-                    )
+                | Ok(FitOutcomeDoc o) ->
+                    Ok
+                        { read with
+                            Outcomes = o :: read.Outcomes }
+                | Ok(RefusalDoc(UnknownProvider _ | BudgetDenied _ | SubstrateUnavailable _ as r)) ->
+                    Ok
+                        { read with
+                            Refusals = r :: read.Refusals }
+                | Ok(RefusalDoc r) -> nothing v ("'" + Refusal.wireClass r + "' refusal")
+                | Ok other -> nothing v (Document.kindOf other)
                 | Error refusal -> Error(v.Id + " was refused as '" + refusal.RejectClass + "': " + refusal.Detail)))
 
-    /// A request the same state does not condemn, asked of the same executor (§9.1.1).
-    /// `Error` says why it was not answered.
+    /// Every outcome a state registers, on a page or on its own.
+    let private registeredIn (state: ExecutorState) : FitOutcome list =
+        (state.Pages |> List.collect (fun p -> p.Outcomes)) @ state.Outcomes
+
+    /// Put a request to the operation that answers it. The outer `Error` is an answer nobody
+    /// can read as one, with the code it is reported under.
+    let private ask
+        (backend: IModelExecutionBackend)
+        (request: Document)
+        : Result<Result<unit, Refusal>, string * string> =
+        match request with
+        | VintageRefDoc asked -> Ok(backend.ResolveVintage asked |> Result.map ignore)
+        | RegistryQueryDoc query -> Ok(backend.GetOutcomes query |> Result.map ignore)
+        | ScoreRequestDoc score -> Ok(backend.Score score |> Result.map ignore)
+        | FitSubmissionDoc submission ->
+            // §5.3 — an item is refused on the receipt, never by refusing its batch.
+            match Port.submitOne backend "stateful-reject" submission with
+            | Ok { Accepted = [ { Index = 0 } ]
+                   Rejected = [] } -> Ok(Ok())
+            | Ok { Accepted = []
+                   Rejected = [ { Index = 0; Reason = reason } ] } -> Ok(Error reason)
+            | Ok _ -> Error(ExecutionCodes.stateRefusalDrift, "the receipt does not account for the one item submitted")
+            | Error refusal ->
+                Error(
+                    ExecutionCodes.stateRefusalDrift,
+                    "the whole batch was refused, where a receipt refuses the item: "
+                    + Refusal.describe refusal
+                )
+        | other -> Error(ExecutionCodes.stateUnusable, "no operation answers a " + Document.kindOf other)
+
+    /// The pin itself where the state would answer it, otherwise a vintage the state resolves.
+    let private resolvable (state: ExecutorState) (pin: VintageRef) : Result<VintageRef, string> =
+        let stated = state.Resolutions |> List.map (fun r -> r.Ref)
+
+        match
+            stated
+            |> List.tryFind (fun v -> v.DatasetId = pin.DatasetId && v.Version = pin.Version)
+        with
+        | Some _ when pin.ContentRef.IsNone -> Ok pin
+        | Some own -> Ok own
+        | None ->
+            stated
+            |> List.tryHead
+            |> Option.map Ok
+            |> Option.defaultValue (Error "the state resolves no vintage")
+
+    /// The request with only what the state condemns changed (§9.1.1), and what the state
+    /// still says of the executor it is asked of: a spent quota condemns every submission and
+    /// a capability not composed every request for it, so those are left out.
+    let private controlOf (state: ExecutorState) (request: Document) : Result<Document * Refusal list, string> =
+        let without lifted =
+            state.Refusals |> List.filter (lifted >> not)
+
+        match request with
+        | VintageRefDoc asked -> resolvable state asked |> Result.map (fun v -> VintageRefDoc v, state.Refusals)
+        | FitSubmissionDoc submission ->
+            let kind =
+                state.Refusals
+                |> List.tryPick (function
+                    | UnknownProvider(_, known) when not (List.contains submission.ProviderKind known) ->
+                        List.tryHead known
+                    | _ -> None)
+                |> Option.defaultValue submission.ProviderKind
+
+            let reported (gate: Gate) =
+                state.Outcomes
+                |> List.tryFind (fun o -> Map.containsKey gate.Name o.Diagnostics)
+                |> Option.map (fun o ->
+                    { gate with
+                        Unit = Map.tryFind gate.Name o.DiagnosticUnits })
+                |> Option.defaultValue gate
+
+            resolvable state submission.Vintage
+            |> Result.map (fun vintage ->
+                FitSubmissionDoc
+                    { submission with
+                        Vintage = vintage
+                        ProviderKind = kind
+                        Gates = submission.Gates |> List.map reported },
+                without _.IsBudgetDenied)
+        | ScoreRequestDoc score ->
+            let registered = registeredIn state
+
+            let artifact =
+                if registered |> List.exists (fun o -> o.CompositeKeyHash = score.ArtifactKeyHash) then
+                    Some score.ArtifactKeyHash
+                else
+                    registered
+                    |> List.tryFind (fun o -> o.Status = "approved" && o.ArtifactRef.IsSome)
+                    |> Option.map (fun o -> o.CompositeKeyHash)
+
+            match artifact, resolvable state score.Input with
+            | None, _ -> Error "the state registers no approved outcome with an artifact"
+            | _, Error detail -> Error detail
+            | Some key, Ok input ->
+                Ok(
+                    ScoreRequestDoc
+                        { score with
+                            ArtifactKeyHash = key
+                            Input = input },
+                    without _.IsSubstrateUnavailable
+                )
+        | other -> Error("no control is defined for a " + Document.kindOf other)
+
+    /// A request the state does not condemn, asked of the same executor, or of one in that
+    /// state less the refusals that condemn every such request (§9.1.1). `Error` says why it
+    /// was not answered.
     let private askControl
+        (compose: ExecutorState -> IModelExecutionBackend)
         (backend: IModelExecutionBackend)
         (state: ExecutorState)
         (request: Document)
         : Result<string, string> =
         let answered what =
             function
-            | Ok _ -> Ok what
-            | Error refusal -> Error(what + " was refused: " + Refusal.describe refusal)
+            | Ok(Ok()) -> Ok what
+            | Ok(Error refusal) -> Error(what + " was refused: " + Refusal.describe refusal)
+            | Error(_, detail) -> Error detail
 
         match request with
-        | VintageRefDoc asked ->
-            match
-                state.Resolutions
-                |> List.tryFind (fun r -> r.Ref.DatasetId = asked.DatasetId && r.Ref.Version = asked.Version)
-            with
-            | None -> Error "the state does not resolve the vintage the request names"
-            | Some r ->
-                backend.ResolveVintage r.Ref
-                |> answered "the executor's own resolution, carried back"
         | RegistryQueryDoc query ->
             // A cursor's text is the executor's own, so the control's is one it issues now.
             match backend.GetOutcomes { query with Page = Page.first 1 } with
             | Ok { NextCursor = Some issued } ->
-                backend.GetOutcomes
+                RegistryQueryDoc
                     { query with
                         Page = { query.Page with Cursor = Some issued } }
+                |> ask backend
                 |> answered "a cursor the executor had just issued"
             | Ok { NextCursor = None } -> Error "the executor issued no cursor over the stated outcomes"
             | Error refusal -> Error("the first page was refused: " + Refusal.describe refusal)
-        | other -> Error("no operation answers a " + Document.kindOf other)
+        | _ ->
+            controlOf state request
+            |> Result.bind (fun (control, refusals) ->
+                let asked =
+                    if List.length refusals = List.length state.Refusals then
+                        backend
+                    else
+                        compose { state with Refusals = refusals }
+
+                ask asked control
+                |> answered "the request, changed only in what the state condemns")
 
     /// Run one `stateful-reject` vector against an executor (§9.1.1).
     ///
@@ -648,16 +774,9 @@ module Conformance =
             | Ok request, Ok state ->
                 let backend = compose state
 
-                let answer =
-                    match request with
-                    | VintageRefDoc asked -> Some(backend.ResolveVintage asked |> Result.map ignore)
-                    | RegistryQueryDoc query -> Some(backend.GetOutcomes query |> Result.map ignore)
-                    | _ -> None
-
-                match answer with
-                | None ->
-                    [ fail v.Id ExecutionCodes.stateUnusable ("no operation answers a " + Document.kindOf request) ]
-                | Some answer ->
+                match ask backend request with
+                | Error(code, detail) -> [ fail v.Id code detail ]
+                | Ok answer ->
                     let refusal =
                         match answer with
                         | Ok() ->
@@ -681,7 +800,7 @@ module Conformance =
                                  + Refusal.describe refusal)
 
                     let control =
-                        match askControl backend state request with
+                        match askControl compose backend state request with
                         | Ok detail -> pass v.Id ExecutionCodes.stateControlUnanswered ("answered: " + detail)
                         | Error detail -> fail v.Id ExecutionCodes.stateControlUnanswered detail
 
@@ -690,17 +809,39 @@ module Conformance =
         checkFixtureBytes v text :: checkRoundTrip v text @ behaviour
 
     /// The in-memory reference executor, in the state a vector gives: what `run` composes
-    /// for `runStateful`.
+    /// for `runStateful`. It has one provider, which answers for every kind stated, and what
+    /// a state does not describe is composed so that it condemns nothing.
     let referenceIn (state: ExecutorState) : IModelExecutionBackend =
+        let quota, spent =
+            state.Refusals
+            |> List.tryPick (function
+                | BudgetDenied(quota, spent, _) -> Some(Some quota, spent)
+                | _ -> None)
+            |> Option.defaultValue (None, 0.0)
+
         ReferenceExecutor.createHolding
             { ProviderId = "reference"
               ProviderVersion = "1"
-              ProviderKinds = [ "reference" ]
+              ProviderKinds =
+                state.Refusals
+                |> List.tryPick (function
+                    | UnknownProvider(_, known) -> Some known
+                    | _ -> None)
+                |> Option.defaultValue [ "reference" ]
               Vintages = state.Resolutions |> List.map (fun r -> r.Ref)
               Instant = "1970-01-01T00:00:00+00:00"
-              Quota = None
-              DiagnosticUnits = Map.empty }
-            (state.Pages |> List.collect (fun p -> p.Outcomes))
+              Quota = quota
+              DiagnosticUnits =
+                state.Outcomes
+                |> List.collect (fun o -> Map.toList o.DiagnosticUnits)
+                |> Map.ofList }
+            { Outcomes = registeredIn state
+              Spent = spent
+              NotComposed =
+                state.Refusals
+                |> List.choose (function
+                    | SubstrateUnavailable surface -> Some surface
+                    | _ -> None) }
 
     /// Run a whole profile against the corpus. A `stateful-reject` vector is run against
     /// the in-memory reference executor; every other vector against this mirror.

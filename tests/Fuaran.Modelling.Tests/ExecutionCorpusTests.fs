@@ -27,23 +27,48 @@ let private stateful () =
     | Ok vectors -> vectors
     | Error detail -> failtestf "the stateful vectors do not read: %s" detail
 
-/// The two stateful vectors run against an executor that behaves as `behave` makes it,
+/// The stateful vectors run against an executor that behaves as `behave` makes it,
 /// over a reference executor holding the stated outcomes and vintages.
 let private runStatefulAs (behave: IModelExecutionBackend -> IModelExecutionBackend) =
     stateful ()
     |> List.collect (Conformance.runStateful (Conformance.referenceIn >> behave) SpecCorpus.load)
 
-/// `inner`, answering the two operations the stateful vectors ask of it as given.
-let private answering resolve query (inner: IModelExecutionBackend) =
+/// An executor's answers to the four operations the stateful vectors ask of it.
+type private Answers =
+    { Resolve: VintageRef -> Result<ResolvedVintage, Refusal>
+      Query: RegistryQuery -> Result<OutcomePage, Refusal>
+      Submit: FitSubmissionBatch -> Result<SubmissionReceipt, Refusal>
+      Score: ScoreRequest -> Result<ResolvedVintage, Refusal> }
+
+/// `inner`, answering those four as `change` makes it.
+let private answering (change: Answers -> Answers) (inner: IModelExecutionBackend) =
+    let answers =
+        change
+            { Resolve = inner.ResolveVintage
+              Query = inner.GetOutcomes
+              Submit = inner.SubmitFits
+              Score = inner.Score }
+
     { new IModelExecutionBackend with
         member _.ProviderId = inner.ProviderId
         member _.ProviderVersion = inner.ProviderVersion
-        member _.SubmitFits batch = inner.SubmitFits batch
-        member _.GetOutcomes q = query inner q
-        member _.ResolveVintage v = resolve inner v
-        member _.Score request = inner.Score request
+        member _.SubmitFits batch = answers.Submit batch
+        member _.GetOutcomes q = answers.Query q
+        member _.ResolveVintage v = answers.Resolve v
+        member _.Score request = answers.Score request
         member _.QueryArtifacts q = inner.QueryArtifacts q
         member _.RequestRevintage request = inner.RequestRevintage request }
+
+/// `submit`, with its receipt changed.
+let private onReceipt (change: SubmissionReceipt -> SubmissionReceipt) submit : FitSubmissionBatch -> _ =
+    submit >> Result.map change
+
+/// Any vintage at all, resolved: what an executor that ignores its state says of a request.
+let private resolvedAs (v: VintageRef) : Result<ResolvedVintage, Refusal> =
+    Ok
+        { Ref = v
+          CreatedAt = "1970-01-01T00:00:00+00:00"
+          IsLatest = true }
 
 let private expectFailure (code: string) (results: CheckResult list) =
     let failed = Conformance.failedCodes results
@@ -267,7 +292,7 @@ let corpusTests =
           }
 
           test "the refusals decided against executor state are certified against the reference executor" {
-              // D64 — no document provokes either class, so neither had a vector (D55). Each
+              // D64, D67 — no document provokes any of these classes. Each
               // is asserted to have been refused for its state AND to have left the control
               // answered: an executor that refused everything would pass the first alone.
               let vectors = stateful ()
@@ -276,7 +301,14 @@ let corpusTests =
                   (vectors |> List.map (fun s -> s.Vector.Reject, s.Refusal) |> List.sort)
                   (List.sort
                       [ Some RejectClass.vintageContentRefMismatch, "invalidSubmission"
-                        Some RejectClass.queryCursorInvalid, "invalidQuery" ])
+                        Some RejectClass.vintageNotFound, "notFound"
+                        Some RejectClass.submissionGateUnitMismatch, "gateUnitMismatch"
+                        Some RejectClass.submissionProviderUnknown, "unknownProvider"
+                        Some RejectClass.submissionBudgetSpent, "budgetDenied"
+                        Some RejectClass.queryCursorInvalid, "invalidQuery"
+                        Some RejectClass.scoreArtifactNotFound, "notFound"
+                        Some RejectClass.scoreInputUnavailable, "scoreRefused"
+                        Some RejectClass.scoreSurfaceUnavailable, "substrateUnavailable" ])
                   "one vector for each class, under the refusal §7.9 gives it"
 
               let ran = results ()
@@ -588,13 +620,23 @@ let goRedTests =
               // The two failures the vectors exist for (§5.2, §5.5). Both answer, and
               // neither answer says anything went wrong.
               let silent =
-                  answering (fun inner v -> inner.ResolveVintage { v with ContentRef = None }) (fun inner q ->
-                      match inner.GetOutcomes q with
-                      | Error(InvalidQuery _) ->
-                          inner.GetOutcomes
-                              { q with
-                                  Page = { q.Page with Cursor = None } }
-                      | answer -> answer)
+                  answering (fun inner ->
+                      { Resolve = resolvedAs
+                        Query =
+                          fun q ->
+                              match inner.Query q with
+                              | Error(InvalidQuery _) ->
+                                  inner.Query
+                                      { q with
+                                          Page = { q.Page with Cursor = None } }
+                              | answer -> answer
+                        Submit =
+                          inner.Submit
+                          |> onReceipt (fun receipt ->
+                              { receipt with
+                                  Accepted = [ { Index = 0; JobId = "job" } ]
+                                  Rejected = [] })
+                        Score = fun request -> resolvedAs request.Input })
 
               let failed = runStatefulAs silent |> List.filter (fun r -> not r.Passed)
 
@@ -607,29 +649,109 @@ let goRedTests =
           }
 
           test "an executor that refuses every request, or refuses under another class, is caught" {
-              // Refusing everything satisfies both vectors on its own; the control is what
-              // tells a refusal decided against the state from one that is not.
-              let refuseAll =
-                  answering (fun _ _ -> Error(InvalidSubmission "no")) (fun _ _ -> Error(InvalidQuery "no"))
+              // Refusing everything, always under the refusal a vector names, satisfies that
+              // vector on its own; the control is what tells a refusal decided against the
+              // state from one that is not.
+              let refusals =
+                  (SpecCorpus.manifest ()).Vectors
+                  |> List.filter (fun v -> v.Family = "refusal" && v.Kind = "round-trip")
+                  |> List.choose (fun v ->
+                      match Codec.read (SpecCorpus.load v) with
+                      | Ok(RefusalDoc r) -> Some(Refusal.wireClass r, r)
+                      | _ -> None)
+                  |> Map.ofList
 
-              Expect.equal
-                  (Conformance.failedCodes (runStatefulAs refuseAll))
-                  [ ExecutionCodes.stateControlUnanswered ]
-                  "the refusals pass and the controls do not"
+              let rejecting change =
+                  onReceipt (fun receipt ->
+                      { receipt with
+                          Accepted = []
+                          Rejected = change receipt.Rejected })
+
+              for s in stateful () do
+                  let refusal = refusals[s.Refusal]
+
+                  let refuseAll =
+                      answering (fun inner ->
+                          { Resolve = fun _ -> Error refusal
+                            Query = fun _ -> Error refusal
+                            Submit = inner.Submit |> rejecting (fun _ -> [ { Index = 0; Reason = refusal } ])
+                            Score = fun _ -> Error refusal })
+
+                  Expect.equal
+                      (Conformance.runStateful (Conformance.referenceIn >> refuseAll) SpecCorpus.load s
+                       |> Conformance.failedCodes)
+                      [ ExecutionCodes.stateControlUnanswered ]
+                      (s.Vector.Id + ": the refusal passes and the control does not")
+
+              let other = Unspecified "no"
 
               let otherwise =
-                  answering
-                      (fun inner v ->
-                          inner.ResolveVintage v
-                          |> Result.mapError (fun _ -> NotFound("vintage", v.DatasetId)))
-                      (fun inner q -> inner.GetOutcomes q |> Result.mapError (fun _ -> NotFound("outcome", "cursor")))
+                  answering (fun inner ->
+                      { Resolve = inner.Resolve >> Result.mapError (fun _ -> other)
+                        Query = inner.Query >> Result.mapError (fun _ -> other)
+                        Submit =
+                          inner.Submit
+                          |> onReceipt (fun receipt ->
+                              { receipt with
+                                  Rejected = receipt.Rejected |> List.map (fun r -> { r with Reason = other }) })
+                        Score = inner.Score >> Result.mapError (fun _ -> other) })
 
               Expect.equal
-                  (Conformance.failedCodes (runStatefulAs otherwise))
-                  [ ExecutionCodes.stateRefusalDrift ]
-                  "a refusal under another class is not the refusal the vector names"
+                  (runStatefulAs otherwise
+                   |> List.filter (fun r -> not r.Passed)
+                   |> List.map (fun r -> r.Vector, r.Code)
+                   |> List.sort)
+                  (stateful ()
+                   |> List.map (fun s -> s.Vector.Id, ExecutionCodes.stateRefusalDrift)
+                   |> List.sort)
+                  "a refusal under another class is not the refusal any vector names"
 
               Expect.isEmpty (Conformance.failedCodes (runStatefulAs id)) "and the reference executor passes as it is"
+          }
+
+          test "an executor that refuses the batch rather than its item is caught" {
+              // §5.3 — the class is the one the vector names, on an answer a submitter of
+              // several items could not read.
+              let wholeBatch =
+                  answering (fun inner ->
+                      { inner with
+                          Submit =
+                              fun batch ->
+                                  match inner.Submit batch with
+                                  | Ok { Rejected = item :: _ } -> Error item.Reason
+                                  | answer -> answer })
+
+              Expect.equal
+                  (runStatefulAs wholeBatch
+                   |> List.filter (fun r -> not r.Passed)
+                   |> List.map (fun r -> r.Vector, r.Code)
+                   |> List.sort)
+                  (stateful ()
+                   |> List.filter (fun s -> s.Vector.Family = "fit-submission")
+                   |> List.map (fun s -> s.Vector.Id, ExecutionCodes.stateRefusalDrift)
+                   |> List.sort)
+                  "every submission vector fails, and no other"
+          }
+
+          test "the reference executor refuses each stateful vector in the terms its state gives" {
+              // The vector names a class; the members are what the caller acts on.
+              let refusalOf (id: string) =
+                  let s = stateful () |> List.find (fun s -> s.Vector.Id = id)
+
+                  Conformance.runStateful Conformance.referenceIn SpecCorpus.load s
+                  |> List.find (fun r -> r.Code = ExecutionCodes.stateRefusalDrift)
+                  |> fun r -> r.Detail
+
+              for id, refusal in
+                  [ "vintage-ref/stateful-not-found", NotFound("vintage", "quarterly-holdout@2")
+                    "fit-submission/stateful-gate-unit-mismatch", GateUnitMismatch("rmse", Some "g", Some "kg")
+                    "fit-submission/stateful-provider-unknown",
+                    UnknownProvider("hierarchical-bayes", [ "reference-linear"; "reference-mean"; "reference-null" ])
+                    "fit-submission/stateful-budget-spent", BudgetDenied(5000.0, 5127.25, "core-seconds")
+                    "score-request/stateful-input-unavailable",
+                    ScoreRefused("input-unavailable", "no such vintage: quarterly-panel@8")
+                    "score-request/stateful-surface-unavailable", SubstrateUnavailable "scoring" ] do
+                  Expect.equal (refusalOf id) ("refused: " + Refusal.describe refusal) id
           }
 
           test "a stateful vector with no usable state is reported, never passed over" {
@@ -647,8 +769,9 @@ let goRedTests =
               for state in
                   [ "[]"
                     "[ \"registry-query/no-such-page.json\" ]"
-                    // A document that states nothing of an executor.
-                    "[ \"registry-query/query.json\" ]" ] do
+                    // Two documents that state nothing of an executor.
+                    "[ \"registry-query/query.json\" ]"
+                    "[ \"refusal/forbidden.json\" ]" ] do
                   withState state |> expectFailure ExecutionCodes.stateUnusable
 
               // One outcome issues no cursor, so nothing shows the refusal was the state's.

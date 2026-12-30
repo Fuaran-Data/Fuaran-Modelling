@@ -23,8 +23,9 @@ namespace Fuaran.Modelling.Execution
 //
 //    * it REFUSES, in the vocabulary of the interface — an unknown provider
 //      kind, an unresolvable vintage, a vintage pinned to other bytes than the ones
-//      it resolves to, a spent budget, an unusable cursor. A port whose refusal path
-//      is never exercised is a port whose refusal path does not work.
+//      it resolves to, a spent budget, an unusable cursor, scoring where it is composed
+//      without it. A port whose refusal path is never exercised is a port whose refusal
+//      path does not work.
 //    * it PAGES deterministically, ordered by an address that exists before the
 //      outcome is stored and never changes, so paging is stable while new
 //      outcomes are being registered.
@@ -57,6 +58,21 @@ type ReferenceExecutorConfig =
         /// gate stated in another unit is refused before its comparison is made (§5.3's gate
         /// rule). A diagnostic with no entry is reported with no unit.
         DiagnosticUnits: Map<string, string>
+    }
+
+/// What a reference executor starts from, beside how it is composed: the state a conformance
+/// vector may put it in (§9.1.1).
+type ReferenceHolding =
+    {
+        /// Outcomes already registered. They belong to no batch this executor was handed, so
+        /// a query that names a batch matches none.
+        Outcomes: FitOutcome list
+        /// What is already spent against the quota, in `core-seconds`.
+        Spent: float
+        /// Capabilities this deployment does not compose, by the name a
+        /// `substrateUnavailable` gives them. `scoring` is the one this executor can do
+        /// without; it composes everything else it offers.
+        NotComposed: string list
     }
 
 /// A deterministic, in-memory backend.
@@ -176,16 +192,18 @@ module ReferenceExecutor =
 
     // ---- the executor --------------------------------------------------------
 
-    /// Build a reference executor that has already registered these outcomes.
+    /// The capability that answers a score request, as a `substrateUnavailable` names it.
+    let private scoring = "scoring"
+
+    /// Build a reference executor that starts from what it is given to hold.
     ///
     /// For putting an executor in a stated state: a conformance vector whose refusal
-    /// depends on what the executor holds says what that is (§9.1.1). The outcomes belong
-    /// to no batch this executor was handed, so a query that names a batch matches none.
+    /// depends on what the executor holds says what that is (§9.1.1).
     ///
     /// The state is closed over rather than exposed: a caller reads it back through the
     /// port, exactly as it would from anything else, because a reference implementation
     /// that offers a side door teaches its callers to use one.
-    let createHolding (config: ReferenceExecutorConfig) (outcomes: FitOutcome list) : IModelExecutionBackend =
+    let createHolding (config: ReferenceExecutorConfig) (held: ReferenceHolding) : IModelExecutionBackend =
         // A provider whose own units are not unit text would emit outcomes no conformant
         // reader accepts; that is a defect in how this executor was composed, and it is
         // refused at composition rather than discovered at the first read.
@@ -199,13 +217,13 @@ module ReferenceExecutor =
         let registered =
             System.Collections.Generic.Dictionary<string, string option * FitOutcome>()
 
-        for outcome in outcomes do
+        for outcome in held.Outcomes do
             match Codec.validateOutcome outcome with
             | Ok() -> registered[outcome.CompositeKeyHash] <- (None, outcome)
-            | Error r -> invalidArg "outcomes" (outcome.CompositeKeyHash + ": " + r.Detail)
+            | Error r -> invalidArg "held" (outcome.CompositeKeyHash + ": " + r.Detail)
 
         let vintages = ResizeArray<VintageRef>(config.Vintages)
-        let mutable spent = 0.0
+        let mutable spent = held.Spent
 
         // §5.2 — a carried content ref must match this executor's own resolution. Taking
         // either side silently would fit, or score, bytes the caller did not pin.
@@ -433,6 +451,7 @@ module ReferenceExecutor =
             member _.Score(request: ScoreRequest) =
                 match Codec.validateScoreRequest request with
                 | Error r -> Error r.Refusal
+                | Ok() when List.contains scoring held.NotComposed -> Error(SubstrateUnavailable scoring)
                 | Ok() ->
                     match registered.TryGetValue request.ArtifactKeyHash with
                     | false, _ -> Error(NotFound("artifact", request.ArtifactKeyHash))
@@ -504,4 +523,9 @@ module ReferenceExecutor =
                     Ok(deriveVintage request.DatasetId request.AssemblyRef) }
 
     /// Build a reference executor that holds nothing yet.
-    let create (config: ReferenceExecutorConfig) : IModelExecutionBackend = createHolding config []
+    let create (config: ReferenceExecutorConfig) : IModelExecutionBackend =
+        createHolding
+            config
+            { Outcomes = []
+              Spent = 0.0
+              NotComposed = [] }

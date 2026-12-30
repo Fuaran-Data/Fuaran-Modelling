@@ -401,6 +401,18 @@ names a quantity, so the op it builds for such a row has a key, and so a content
 not give before. It rides the draft on the reasoning above. Only `Fuaran.Modelling` changes, and the seam tag
 stays at 1.6.
 
+The same draft then certifies every refusal decided against executor state
+([D67](DECISIONS.md#d67--every-refusal-decided-against-executor-state-is-certified-and-a-state-may-list-what-the-executor-said-it-held)),
+and against `v0.9.1` that is additive, all of it in `Fuaran.Modelling.Execution`. `RejectClass` gains seven
+classes and `ReferenceHolding` is a new type. Two shapes this draft introduced change before any tag carries
+them: `ExecutorState` gains `Outcomes` and `Refusals`, and `ReferenceExecutor.createHolding` takes a
+`ReferenceHolding` where it took a list of outcomes. `0.10.0` is not tagged and no public consumer pins it, so
+neither advances it. The reference executor behaves as it did unless it is composed without scoring, which only
+`createHolding` can ask for. `Conformance.pinnedManifestDigest` moves again, for seven added vectors; no
+existing vector, byte or hash moves, and the seam tag stays at 1.6. A backend certified through
+`Conformance.runStateful` is now asked to submit and to score, so one that passed the two earlier vectors may
+fail the new ones.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

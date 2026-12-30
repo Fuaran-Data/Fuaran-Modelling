@@ -604,6 +604,46 @@ let referenceExecutorTests =
                   | other -> failtestf "expected a budget refusal, got %A" other
           }
 
+          test "an executor starts from what it is given to hold, spend and missing scoring included" {
+              let submission = wireSubmission "{\"family\":\"linear\"}" []
+              let quota = { config with Quota = Some 5000.0 }
+
+              let holding spent notComposed =
+                  ReferenceExecutor.createHolding
+                      quota
+                      { Outcomes = []
+                        Spent = spent
+                        NotComposed = notComposed }
+
+              let submitted spent =
+                  match Port.submitOne (holding spent []) "batch-held" submission with
+                  | Ok receipt -> receipt.Rejected |> List.map (fun r -> r.Reason)
+                  | Error refusal -> failtestf "the batch was refused whole: %s" (Refusal.describe refusal)
+
+              Expect.isEmpty (submitted 0.0) "an unspent quota covers the work"
+
+              Expect.equal
+                  (submitted 5127.25)
+                  [ BudgetDenied(5000.0, 5127.25, "core-seconds") ]
+                  "a spend it started with counts against the quota"
+
+              let score (port: IModelExecutionBackend) =
+                  port.Score
+                      { ArtifactKeyHash = Digest.sha256 "unregistered"
+                        Input = panel
+                        OutputDatasetId = "predictions" }
+
+              Expect.equal
+                  (score (holding 0.0 [ "scoring" ]))
+                  (Error(SubstrateUnavailable "scoring"))
+                  "a capability that is not offered is said to be so before anything is looked for"
+
+              Expect.equal
+                  (score (holding 0.0 []))
+                  (Error(NotFound("artifact", Digest.sha256 "unregistered")))
+                  "and an executor that scores looks for the artifact"
+          }
+
           test "a backend that offers nothing refuses every operation by name" {
               // Not a test double: a deployment that composes some of the interface needs
               // a shape for "not offered here" that is distinguishable from "absent".

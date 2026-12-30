@@ -2246,3 +2246,42 @@ one that does not. The fold itself is unchanged: it holds the grounds it is give
 **Stability.** Breaking in the types: `CriterionKillGrounds` gains a field. Additive on the wire. It rides the
 untagged `0.10.0` draft. The execution wire carries no curation, so nothing there moves, and the seam tag
 stays at `1.6`.
+
+## D67 — Every refusal decided against executor state is certified, and a state may list what the executor said it held
+
+D64 certified two refusals no document provokes. Four more were in the same position, and nothing said
+whether that was all of them (Phase 129). The specification now places every refusal class it has (its
+§5.7.3): the document decides some, the caller, a policy, the provider or a fault decides others, and eight
+are decided against what the executor holds. Those eight are the refusals its nine `stateful-reject` vectors
+ask for, seven of them new, and its validator fails when a class is added and not placed.
+
+**The classification found more than was reported.** `substrateUnavailable` is the same kind of fact as
+`unknownProvider`, a capability a deployment does not compose, and `scoreRefused` is decided by the vintages
+the executor resolves when its reason is `input-unavailable`. `notFound` answers two different questions, a
+vintage that is not resolved and an outcome that is not registered, and has a vector for each.
+
+**A state is still only what the executor has answered with.** Its units are stated by an outcome, because
+the outcome says what each diagnostic is in. Its provider kinds, its spend and a missing capability appear in
+no answer except a refusal, so a state may list one: `unknownProvider` carries the kinds it does have,
+`budgetDenied` its quota and spend, `substrateUnavailable` the capability. `ExecutorState` keeps both as they
+were read, in `Outcomes` and `Refusals`, and a refusal of any other class says nothing and is reported as an
+unusable state.
+
+**The control changes only what the state condemned.** A submission is asked again with the unit reported or a
+kind composed, and a score request with an artifact or an input that is there. A spent quota and a capability
+not composed condemn every request of their kind, so no request in that state could be a control. There the
+same request goes to an executor in the same state without that refusal, which is why `runStateful` may
+compose twice.
+
+**A batch refused whole is not the refusal.** A submission is answered by a receipt, and an executor that
+returns the right class for the whole batch has left the submitter of several items not knowing which was
+refused. The harness reports it as `EXEC-STATE-REFUSAL-DRIFT`.
+
+**The reference executor already refused six of the seven.** It gains one behaviour, refusing to score where
+it is composed without scoring, and `createHolding` takes what the executor starts from as a record,
+`ReferenceHolding`, because a spend and a missing capability are held as much as outcomes are.
+
+**Stability.** Additive against `v0.9.1`, on the wire and in behaviour. `ExecutorState` gains two fields and
+`createHolding` a different second parameter, and both exist only in the untagged `0.10.0` draft, so the change
+rides it. The manifest pin moves once, for seven added entries; no existing vector, byte or hash moves, and the
+seam tag stays at `1.6`.

@@ -201,7 +201,7 @@ module Conformance =
     /// vectors, and re-pin in the same commit. A pin advanced by itself is a snapshot
     /// that has stopped being one.
     let pinnedManifestDigest =
-        "8c3c17b1e501d772e9069d2ff2ce26aa025bab315bc44c2a8ebdc0f4907dd4a9"
+        "a584651a9168c2ac97a88bda240d17d56120a7d5facd2eb6b135ac0978e1123b"
 
     /// The families this snapshot implements. A manifest naming one that is not here
     /// is a specification that grew a shape the mirror does not model.
@@ -639,7 +639,8 @@ module Conformance =
                 )
         | other -> Error(ExecutionCodes.stateUnusable, "no operation answers a " + Document.kindOf other)
 
-    /// The pin itself where the state would answer it, otherwise a vintage the state resolves.
+    /// The pin itself where the state would answer it, or would but for the row count it
+    /// states, which is then left unstated (§5.2); otherwise a vintage the state resolves.
     let private resolvable (state: ExecutorState) (pin: VintageRef) : Result<VintageRef, string> =
         let stated = state.Resolutions |> List.map (fun r -> r.Ref)
 
@@ -647,8 +648,15 @@ module Conformance =
             stated
             |> List.tryFind (fun v -> v.DatasetId = pin.DatasetId && v.Version = pin.Version)
         with
-        | Some _ when pin.ContentRef.IsNone -> Ok pin
-        | Some own -> Ok own
+        | Some own ->
+            let unstated =
+                Option.map (fun (c: ContentRef) -> { c with RowCount = None }) pin.ContentRef
+
+            match own.ContentRef with
+            | _ when pin.ContentRef.IsNone -> Ok pin
+            | Some resolved when pin <> own && unstated = Some { resolved with RowCount = None } ->
+                Ok { pin with ContentRef = unstated }
+            | _ -> Ok own
         | None ->
             stated
             |> List.tryHead

@@ -300,7 +300,7 @@ let corpusTests =
           }
 
           test "the refusals decided against executor state are certified against the reference executor" {
-              // D64, D67, D68 — no document provokes any of these classes. Each
+              // D64, D67, D68, D69 — no document provokes any of these classes. Each
               // is asserted to have been refused for its state AND to have left the control
               // answered: an executor that refused everything would pass the first alone.
               let vectors = stateful ()
@@ -309,6 +309,7 @@ let corpusTests =
                   (vectors |> List.map (fun s -> s.Vector.Reject, s.Refusal) |> List.sort)
                   (List.sort
                       [ Some RejectClass.vintageContentRefMismatch, "invalidSubmission"
+                        Some RejectClass.vintageContentRefMismatch, "invalidSubmission"
                         Some RejectClass.vintageNotFound, "notFound"
                         Some RejectClass.submissionGateUnitMismatch, "gateUnitMismatch"
                         Some RejectClass.submissionProviderUnknown, "unknownProvider"
@@ -318,7 +319,7 @@ let corpusTests =
                         Some RejectClass.scoreArtifactNotFound, "notFound"
                         Some RejectClass.scoreInputUnavailable, "scoreRefused"
                         Some RejectClass.scoreSurfaceUnavailable, "substrateUnavailable" ])
-                  "a vector for each class, two for a cursor, under the refusal §7.9 gives it"
+                  "a vector for each class, two for a cursor and for a content ref, under the refusal §7.9 gives it"
 
               let ran = results ()
 
@@ -696,6 +697,32 @@ let goRedTests =
                    |> List.map (fun r -> r.Vector, r.Code))
                   [ "registry-query/stateful-cursor-constructed", ExecutionCodes.stateIgnored ]
                   "the constructed cursor was answered, and nothing else is wrong with it"
+          }
+
+          test "an executor that reads a row count another way is caught, by one vector alone" {
+              // D69 — the two readings of §5.2 it rules out. One compares the hash and never
+              // the count; the other takes a count the caller does not know for one that differs.
+              let failing resolve =
+                  runStatefulAs (answering (fun inner -> { inner with Resolve = resolve inner }))
+                  |> List.filter (fun r -> not r.Passed)
+                  |> List.map (fun r -> r.Vector, r.Code)
+
+              let stating count (v: VintageRef) =
+                  { v with
+                      ContentRef = v.ContentRef |> Option.map (fun c -> { c with RowCount = count }) }
+
+              Expect.equal
+                  (failing (fun inner asked -> inner.Resolve(stating None asked)))
+                  [ "vintage-ref/stateful-row-count-mismatch", ExecutionCodes.stateIgnored ]
+                  "a count that differs was answered"
+
+              Expect.equal
+                  (failing (fun inner asked ->
+                      match asked.ContentRef with
+                      | Some { RowCount = None } -> inner.Resolve(stating (Some -1L) asked)
+                      | _ -> inner.Resolve asked))
+                  [ "vintage-ref/stateful-row-count-mismatch", ExecutionCodes.stateControlUnanswered ]
+                  "a count the caller does not know was refused"
           }
 
           test "an executor that refuses every request, or refuses under another class, is caught" {

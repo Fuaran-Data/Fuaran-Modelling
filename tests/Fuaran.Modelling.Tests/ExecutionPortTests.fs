@@ -577,6 +577,38 @@ let referenceExecutorTests =
               | other -> failtestf "expected the one artifact, got %A" other
           }
 
+          test "a row count is compared only where the caller and the executor both state one" {
+              // D69 — §5.2. The bytes are the same throughout, so the count alone decides.
+              let own = panel.ContentRef.Value
+
+              let resolve held carried =
+                  let known count =
+                      { panel with
+                          ContentRef = Some { own with RowCount = count } }
+
+                  (ReferenceExecutor.create
+                      { config with
+                          Vintages = [ known held; holdout ] })
+                      .ResolveVintage(known carried)
+
+              for held, carried in [ Some 10L, Some 10L; Some 10L, None; None, Some 10L; None, None ] do
+                  match resolve held carried with
+                  | Error refusal -> failtestf "%A against %A: %s" carried held (Refusal.describe refusal)
+                  | Ok resolved ->
+                      Expect.equal
+                          resolved.Ref.ContentRef
+                          (Some { own with RowCount = held })
+                          "the answer is the executor's own resolution, never the caller's count"
+
+              match resolve (Some 10L) (Some 11L) with
+              | Ok _ -> failtest "two row counts for the same bytes were both believed"
+              | Error refusal ->
+                  Expect.equal (Refusal.wireClass refusal) "invalidSubmission" "refused as a mismatch"
+
+                  for stated in [ "of 10 rows"; "of 11 rows" ] do
+                      Expect.stringContains (Refusal.describe refusal) stated "and says what each side states"
+          }
+
           test "scoring lands predictions as a new vintage, and refuses to overwrite its own input" {
               let port = executor ()
               let payload = minted "{\"family\":\"linear\",\"terms\":[\"price\"]}"

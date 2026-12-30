@@ -421,6 +421,14 @@ issued pages as it did, and only there: one kept from an earlier instance is ref
 `Conformance.pinnedManifestDigest` moves again, for one added vector; no existing vector, byte or hash moves, and the seam tag stays at 1.6. A
 backend that pages from any cursor it can decode passed `Conformance.runStateful` before, and fails it now.
 
+The same draft then follows the specification's rule for an unknown row count
+([D69](DECISIONS.md#d69--an-unknown-row-count-contradicts-nothing-and-the-specification-says-so)). It is
+additive, and all of it in `Fuaran.Modelling.Execution`: no type or signature changes, and the reference executor
+accepts and refuses what it did. Only the wording of its content-ref refusal changes, which now gives each side's
+format, hash and row count. `Conformance.pinnedManifestDigest` moves again, for one added vector; no existing
+vector, byte or hash moves, and the seam tag stays at 1.6. A backend that compares the hash alone, or that refuses
+a `null` row count beside a known one, passed `Conformance.runStateful` before, and fails it now.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

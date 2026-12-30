@@ -2318,3 +2318,30 @@ out is refused.
 that built its own cursor, which the interface already forbade. It rides the untagged `0.10.0` draft. The
 manifest pin moves once, for one added entry; no existing vector, byte or hash moves, and the seam tag stays at
 `1.6`.
+
+## D69 — An unknown row count contradicts nothing, and the specification says so
+
+The specification required a carried content ref to match the executor's own resolution and did not say what
+matching meant for a row count that is `null`. D64 had this executor compare the count only where both sides
+state one. That was one executor's reading, and another could refuse the same request and conform as well. It
+is now the rule (the specification's §5.2; Phase 131): `null` on either side contradicts nothing, and two
+stated counts that differ are a mismatch under one hash.
+
+**The reference executor already read it so, and what it accepts and refuses is unchanged.** Its refusal now
+names what differs. It printed the two hashes, so a mismatch in the count alone read as one hash against
+itself; it prints the format, the hash and the count of each side.
+
+**The vector's control is the other half of the rule.** The second vector for `vintage-content-ref-mismatch`
+states one row more than the resolution, and must be refused. Its control is the same request with the count
+`null`, and must be answered. The executor's own resolution, the control D64 gave a vintage, would have shown
+nothing about `null`, so the harness leaves the count unstated where the count is all the state condemns. An
+executor that compares only the hash fails the vector, and one that takes `null` for a difference fails the
+control.
+
+**The executor's own unknown count is tested here and not in the corpus.** No document of the corpus states a
+resolution with a `null` count, so no vector can put an executor in that state. A test of the reference
+executor covers it.
+
+**Stability.** Additive: no type or signature changes, and no request changes its answer but in the wording of
+a refusal. It rides the untagged `0.10.0` draft. The manifest pin moves once, for one added entry; no existing
+vector, byte or hash moves, and the seam tag stays at `1.6`.

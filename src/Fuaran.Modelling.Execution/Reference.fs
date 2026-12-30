@@ -118,7 +118,7 @@ module ReferenceExecutor =
           Version = version
           ContentRef = Some(contentRef datasetId version) }
 
-    /// Does a content ref a caller carried name the bytes this executor resolves to?
+    /// Does a content ref a caller carried match the one this executor resolves to (§5.2)?
     /// A row count is compared only where both sides state one: `null` says its holder
     /// did not know, which contradicts nothing, and the hash already names the bytes.
     let private sameContent (carried: ContentRef) (own: ContentRef) : bool =
@@ -127,6 +127,16 @@ module ReferenceExecutor =
         && (carried.RowCount.IsNone
             || own.RowCount.IsNone
             || carried.RowCount = own.RowCount)
+
+    /// A content ref in a refusal's words: every member the match reads, since any one of
+    /// them may be the one that differs.
+    let private describeContent (c: ContentRef) : string =
+        c.Format
+        + " "
+        + c.Hash
+        + (match c.RowCount with
+           | Some n -> " of " + string n + " rows"
+           | None -> "")
 
     // ---- cursors -------------------------------------------------------------
 
@@ -240,7 +250,7 @@ module ReferenceExecutor =
                 | Some carried when not (known.ContentRef |> Option.exists (sameContent carried)) ->
                     let own =
                         known.ContentRef
-                        |> Option.map (fun c -> c.Hash)
+                        |> Option.map describeContent
                         |> Option.defaultValue "no content ref"
 
                     Error(
@@ -250,7 +260,7 @@ module ReferenceExecutor =
                             + " resolves to "
                             + own
                             + " here; the content ref carried names "
-                            + carried.Hash
+                            + describeContent carried
                         )
                     )
                 | _ -> Ok known

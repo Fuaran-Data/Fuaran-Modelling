@@ -73,6 +73,19 @@ let manifest () =
     | Ok m -> m
     | Error detail -> failwith ("the corpus manifest does not parse: " + detail)
 
+/// The pattern the specification's schema gives a content address (its `contentAddress`). The
+/// manifest's pin covers the vectors and not the schemas, so this is read, never copied.
+let contentAddressPattern () : string =
+    let path =
+        System.IO.Path.Combine(corpusRoot (), "..", "schemas", "v1", "common.schema.json")
+
+    if not (System.IO.File.Exists path) then
+        missing "the common schema" path
+    else
+        use schema = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText path)
+
+        schema.RootElement.GetProperty("$defs").GetProperty("contentAddress").GetProperty("pattern").GetString()
+
 /// One vector's bytes, exactly as committed.
 let load (v: Vector) : string =
     let path = System.IO.Path.Combine(corpusRoot (), v.File)

@@ -280,10 +280,22 @@ module Session =
         | Under u, _ -> agentValidation actor u.Op
         | _ -> None
 
-    /// Append one op. The fold runs FIRST: a refused op never reaches the history, so a
-    /// stored node is by construction one that applied.
+    // A new registration's definition hash must be a content address (D70). Asked here and not in
+    // the fold, nor in `ofJsonl`, so that a record made before the rule replays and loads.
+    let rec private unaddressedRegistration (o: ExplorationOp) : RoutineRefusal option =
+        match o with
+        | RegisterRoutine r -> Routines.unaddressed r.Registration.Routine
+        | Under u -> unaddressedRegistration u.Op
+        | _ -> None
+
+    /// Append one op. The rules on who may submit and on what may be newly registered are asked
+    /// first, and then the fold: a refused op never reaches the history, so a stored node is by
+    /// construction one that applied.
     let submit (hashFn: HashFn) (actor: Actor) (op: ExplorationOp) (s: Session) : Result<string * Session, Rejection> =
-        match agentValidation actor op with
+        match
+            agentValidation actor op
+            |> Option.orElseWith (fun () -> unaddressedRegistration op)
+        with
         | Some refusal -> Error(RoutineRefused refusal)
         | None -> append hashFn actor op s
 

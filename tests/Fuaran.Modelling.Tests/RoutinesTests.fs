@@ -140,6 +140,90 @@ let registerTests =
               Expect.equal (refusedWith (baseOps @ [ register v1 ])) (Some "duplicateRoutine") "duplicate"
           }
 
+          test
+              "a definition hash that is not a content address cannot be newly registered, and the refusal says what is" {
+              let bare = v2.DefinitionHash.Substring 7
+
+              let refusal (r: Result<'a, RoutineRefusal>) =
+                  match r with
+                  | Error(MalformedRoutine(_, _, reason)) ->
+                      Expect.stringContains reason bare "names the hash"
+                      Expect.stringContains reason "'sha256:' and 64 lowercase hex digits" "and the form"
+                  | other -> failtestf "expected the bare digest refused, got %A" other
+
+              let unaddressed = registrationOf { v2 with DefinitionHash = bare } None
+              let op = RegisterRoutine { Registration = unaddressed }
+
+              let bySession (r: Result<string * Session, Rejection>) =
+                  match r with
+                  | Error(RoutineRefused r) -> Error r
+                  | Error other -> failtestf "expected a routine refusal, got %s" (Rejection.describe other)
+                  | Ok _ -> Ok()
+
+              refusal (Routines.register unaddressed Routines.empty)
+
+              let s =
+                  sessionOrFail (
+                      baseOps
+                      @ [ Mandate
+                              { Mandate =
+                                  { MandateId = "r1"
+                                    Turn = { TurnId = "t1"; Cause = Instructed }
+                                    Terms = Run
+                                    IssuedBy = "curator"
+                                    IssuedAt = "2026-01-01T00:00:00Z" } } ]
+                  )
+
+              let under (op: ExplorationOp) =
+                  Under { Mandate = "r1"; Op = op; Move = None }
+
+              refusal (bySession (Session.submit hashFn curator op s))
+              refusal (bySession (Session.submit hashFn curator (under op) s))
+
+              // The control: the same submissions, stating the address.
+              for op in [ register v2; under (register v2) ] do
+                  Expect.isOk (bySession (Session.submit hashFn curator op s)) "an address is registered"
+          }
+
+          test "a record made before the rule loads, replays to the same hashes, and can be registered past" {
+              // Written by the build before D70: a routine registered under a bare digest, and
+              // then run and validated. The node ids are the content hashes that build minted.
+              let written =
+                  [ """{"node":true,"id":"3d44f66c","parents":[],"actor":{"kind":"human","id":"curator"},"op":{"$type":"seed","label":"root","payload":{"body":"{\"v\":0}","dialect":"reference","format":"json","specHash":"h-s0"},"stateId":"s0"}}"""
+                    """{"node":true,"id":"b48c3bcf","parents":["b7cd7689"],"actor":{"kind":"human","id":"curator"},"op":{"$type":"validateRoutine","acceptedAt":"2026-01-02T00:00:00Z","acceptedBy":{"id":"curator","kind":"person"},"reason":"the vectors pass","routine":{"definitionHash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","id":"additive-decomposition","version":"1"},"vectorSetHash":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"""
+                    """{"node":true,"id":"b7cd7689","parents":["f8d24f99"],"actor":{"kind":"human","id":"curator"},"op":{"$type":"recordValidation","run":{"results":[{"passed":true,"vector":"two-terms"}],"routine":{"definitionHash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","id":"additive-decomposition","version":"1"},"runAt":"2026-01-02T00:00:00Z","runBy":"curator","vectorSetHash":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}"""
+                    """{"node":true,"id":"f8d24f99","parents":["3d44f66c"],"actor":{"kind":"human","id":"curator"},"op":{"$type":"registerRoutine","registration":{"dialects":["reference"],"outputs":[{"quantity":"share"}],"reason":"decompose each fit into term shares","registeredAt":"2026-01-01T00:00:00Z","registeredBy":"curator","routine":{"definitionHash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","id":"additive-decomposition","version":"1"}}}}""" ]
+                  |> String.concat "\n"
+
+              let old =
+                  { v1 with
+                      DefinitionHash = String.replicate 64 "c" }
+
+              match Session.ofJsonl hashFn written with
+              | Error m -> failtestf "the record did not load: %s" m
+              | Ok s ->
+                  Expect.equal (Session.toJsonl s) written "byte for byte, every node under its own id"
+                  Expect.isTrue (Session.verify hashFn s) "and every id the hash of what it holds"
+                  Expect.equal (standing s.Record old) (Some RoutineValidated) "with its standing"
+
+                  match Session.replayTo s "b48c3bcf" with
+                  | Ok line -> Expect.equal line s.Record "the line replays to the same record"
+                  | Error m -> failtestf "the line did not replay: %s" m
+
+                  // The remedy: a new version, stating the address and deriving from the old one.
+                  let next =
+                      registrationOf
+                          { v2 with Id = old.Id }
+                          (Some
+                              { ReferenceDialect.decompositionDerivation with
+                                  Predecessor = old })
+
+                  match Session.submit hashFn curator (RegisterRoutine { Registration = next }) s with
+                  | Ok(_, s') ->
+                      Expect.equal (Routines.supersededBy old s'.Record.Routines) [ next.Routine ] "superseded"
+                  | Error r -> failtestf "the new version was refused: %s" (Rejection.describe r)
+          }
+
           test "a vector run citing another definition hash is refused by name" {
               let run =
                   { passingRun v1 with
@@ -593,7 +677,7 @@ let seamTests =
 
               let mismatched =
                   { v1 with
-                      DefinitionHash = "sha256:registered-elsewhere" }
+                      DefinitionHash = "sha256:" + String.replicate 64 "e" }
 
               let e' = foldOrFail (List.take 3 baseOps @ [ register mismatched ])
 

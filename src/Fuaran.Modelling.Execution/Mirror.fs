@@ -105,20 +105,19 @@ module Registry =
         && s
            |> Seq.forall (fun c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
 
-    /// §4.1 — a content address is `"{algorithm}:{lowercase hex}"`. A bare hex string
-    /// with no algorithm prefix is NOT one, and the distinction is load-bearing: the
-    /// algorithm is named inside the value so that a future digest change is a visible
-    /// discontinuity rather than a silent one.
+    /// §4.1 — a content address is `"{algorithm}:{lowercase hex}"`, and `sha256` is the only
+    /// algorithm registered at version 1, so the specification's `contentAddress` is
+    /// `^sha256:[0-9a-f]{64}$`. A bare hex string with no algorithm prefix is NOT one, and the
+    /// distinction is load-bearing: the algorithm is named inside the value so that a future
+    /// digest change is a visible discontinuity rather than a silent one.
     let isContentAddress (s: string) : bool =
         match s.IndexOf ':' with
-        | i when i <= 0 || i = s.Length - 1 -> false
+        | -1 -> false
         | i ->
-            let algorithm = s.Substring(0, i)
-            let hex = s.Substring(i + 1)
-
-            isWellFormedIdentifier algorithm
-            && hex.Length > 0
-            && hex |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+            List.contains (s.Substring(0, i)) digestAlgorithms
+            && s.Length = i + 1 + 64
+            && s.Substring(i + 1)
+               |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
 
 // ---- §5.2 vintage ref -------------------------------------------------------
 

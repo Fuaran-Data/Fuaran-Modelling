@@ -28,8 +28,9 @@ open Fuaran.Core
 // ============================================================================
 
 /// A routine's identity: its id, its version and the hash of its definition, which the dialect
-/// states (for a dialect whose routines are pipelines, the pipeline's hash). The hash is the
-/// identity; the id and version are how a person names it.
+/// states (for a dialect whose routines are pipelines, the pipeline's hash), as a content address
+/// (`Routines.isContentAddress`, D70). The hash is the identity; the id and version are how a
+/// person names it.
 type RoutineRef =
     { Id: string
       Version: string
@@ -436,11 +437,36 @@ module Routines =
             else
                 Ok e)
 
-    /// Register a version. Its identity must be whole and new, it must produce something, and a
-    /// derivation must name an earlier registered version of the same routine. Whether the
-    /// derivation reproduces the definition hash is the dialect's to answer, so it is checked
-    /// where the dialect is in reach (`Seam.registerRoutine`), not here.
-    let register (g: RoutineRegistration) (book: RoutineBook) : Result<RoutineBook, RoutineRefusal> =
+    /// Is this a content address: `sha256:` and 64 lowercase hex digits? The model-execution
+    /// specification's `contentAddress`, stated here because the manager takes no reference on the
+    /// execution package (D70); a test holds the two statements equal.
+    let isContentAddress (s: string) : bool =
+        let algorithm = "sha256:"
+
+        s.Length = algorithm.Length + 64
+        && s.Substring(0, algorithm.Length) = algorithm
+        && s.Substring algorithm.Length
+           |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+
+    /// Why this identity may not be newly registered (D70), or `None` where it may: a definition
+    /// hash that is not a content address could never be cited across the execution wire.
+    let internal unaddressed (r: RoutineRef) : RoutineRefusal option =
+        if isContentAddress r.DefinitionHash then
+            None
+        else
+            Some(
+                MalformedRoutine(
+                    r.Id,
+                    r.Version,
+                    "the definition hash '"
+                    + r.DefinitionHash
+                    + "' is not a content address — 'sha256:' and 64 lowercase hex digits are required"
+                )
+            )
+
+    /// Fold a registration the record already holds: every rule of `register` but the form of the
+    /// definition hash, which a record made before that rule may not meet (D70).
+    let internal replayRegistration (g: RoutineRegistration) (book: RoutineBook) : Result<RoutineBook, RoutineRefusal> =
         let r = g.Routine
 
         if blank r.Id || blank r.Version || blank r.DefinitionHash then
@@ -483,6 +509,16 @@ module Routines =
                                 By = g.RegisteredBy
                                 At = g.RegisteredAt
                                 Reason = g.Reason } ] } ] })
+
+    /// Register a new version. Its definition hash must be a content address, its identity must be
+    /// whole and new, it must produce something, and a derivation must name an earlier registered
+    /// version of the same routine. Whether the derivation reproduces the definition hash is the
+    /// dialect's to answer, so it is checked where the dialect is in reach
+    /// (`Seam.registerRoutine`), not here.
+    let register (g: RoutineRegistration) (book: RoutineBook) : Result<RoutineBook, RoutineRefusal> =
+        match unaddressed g.Routine with
+        | Some refusal -> Error refusal
+        | None -> replayRegistration g book
 
     /// Record a vector run. Not a transition: a run is evidence a person may later accept.
     let recordRun (run: VectorRun) (book: RoutineBook) : Result<RoutineBook, RoutineRefusal> =

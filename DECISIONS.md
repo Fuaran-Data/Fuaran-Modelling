@@ -2205,7 +2205,8 @@ cites its own, and `definitionHash` is the identity.
 stated (D53), and the wire's must be a content address. A record holding a bare digest therefore projects
 to `OutputUncarriable` under the reader's own class. Leaving the citation off would have produced a
 document that reads as citing no routine, which is a different statement. No statement the decision record
-already holds is newly refused by the manager; the refusal is at the projection.
+already holds is newly refused by the manager; the refusal is at the projection. (D70 refuses such a digest
+at a new registration; the projection still refuses one an older record holds.)
 
 **A malformed citation has its family's class.** §7.9 names a class for a `routine` that is not a
 `routineRef`, so its shape is checked on the raw body before the decoder runs, which would otherwise answer
@@ -2345,3 +2346,56 @@ executor covers it.
 **Stability.** Additive: no type or signature changes, and no request changes its answer but in the wording of
 a refusal. It rides the untagged `0.10.0` draft. The manifest pin moves once, for one added entry; no existing
 vector, byte or hash moves, and the seam tag stays at `1.6`.
+
+## D70 — A routine's definition hash is a content address from registration, and an older record still replays
+
+D65 made a routine citation cross the execution wire, which carries a definition hash only as a content
+address: `sha256:` and 64 lowercase hex digits. Registration asked only that the hash not be blank (D53). A
+routine could therefore be registered, validated and cited throughout a record that the bridge would later
+refuse to project, and the only remedy was to register the routine again. Registration now refuses it
+(Phase 132).
+
+**The refusal is `MalformedRoutine`, and its reason states the form.** The case already means an identity that
+is not whole, and its reason is text, so a new case would have broken every exhaustive match and told a
+caller nothing more.
+
+**The rule is asked of a new registration, and never of a record.** `Routines.register` asks it, and so does
+`Session.submit`, which every session route reaches, an op under a mandate included. The fold does not, and
+neither do `Session.ofJsonl` and the line replays, because each of them reads registrations somebody already
+made. A rule in the fold would have made a sound history unreadable. This is not the split D58 drew for
+`agentValidation`, which the loader does repeat: that rule held from the first record that could break it,
+and this one did not. The alternative was a compatibility rule recorded in the history, and it was declined:
+an op would have had to say which rule it was made under, and an op already recorded cannot.
+
+**What that leaves open is stated here.** The loader cannot tell a record made before the rule from one
+assembled by hand since, so it accepts both, and a host that folds ops through `Reducer.apply` without a
+session is not refused either. Neither can reach the wire: the bridge refuses the citation as D65 has it. A
+host that rebuilds a session by submitting old ops again is making new registrations, and is refused;
+`Session.ofJsonl` is how a record is carried forward.
+
+**The remedy for an old routine is a new version.** It may name the old one as its predecessor, because a
+derivation resolves against what the record holds and not against the form. Nothing recorded is rewritten.
+
+**The compatibility cases are bare digests and shortened labels.** No conformance document here registers a
+routine under anything but a content address. Two test fixtures did, with a shortened `sha256:` label, and
+now state an address. A test holds a four-node history, written by the build before this rule, that
+registers, runs and validates a routine under a bare digest: it loads, every node keeps its id, and it
+serialises to the bytes it was read from.
+
+**The form is stated twice, and a test holds the statements to the specification.**
+`Routines.isContentAddress` is the manager's, because the manager takes no reference on the execution
+package. `Registry.isContentAddress` is the mirror's, because the mirror borrows nothing from the manager. A
+test puts the same probes to both, to the bridge and to the pattern in the specification's own schema.
+
+**The mirror was wider than the specification.** It took any well-formed algorithm name and any length of hex.
+`sha256` is the only algorithm the specification registers at version 1, and its schema gives the address as
+`^sha256:[0-9a-f]{64}$`. The mirror now agrees. It reads a submission's `specHash` and a citation's
+`definitionHash` by this rule and nothing else, so what it newly refuses is another algorithm's address or a
+truncated one in either place, under the classes both already had. No vector states one: the corpus passes
+unchanged, and its manifest pin does not move. An algorithm registered later must be added to the mirror and
+to the manager, and the schema's changed pattern fails the test until it is.
+
+**Stability.** Breaking in behaviour: `Routines.register`, `Session.submit`, `Codec.read` and
+`Codec.validateSubmission` refuse what they accepted. Additive in the types: `Routines.isContentAddress` and
+`Contract.routineAddressLaw`. No byte, hash or wire form moves, and a byte pin holds an old registration to
+the bytes it had. It rides the untagged `0.10.0` draft, and the seam tag stays at `1.6`.

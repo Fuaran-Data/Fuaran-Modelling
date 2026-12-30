@@ -600,10 +600,14 @@ module Reducer =
                     | _ -> Error(UnreasonedRescore(s.StateId, key))
 
         // The routine register (D53). Each op is the register's own transition, refused by name;
-        // none reads a branch, so each replays identically on every line that carries it.
+        // none reads a branch, so each replays identically on every line that carries it. A
+        // registration's definition hash is not held to its form here: `Session.submit` does that,
+        // so a record made before the rule still folds (D70).
         | RegisterRoutine r ->
             requireSeeded e
-            |> Result.bind (fun () -> Routines.register r.Registration e.Routines |> Result.mapError RoutineRefused)
+            |> Result.bind (fun () ->
+                Routines.replayRegistration r.Registration e.Routines
+                |> Result.mapError RoutineRefused)
             |> Result.map (fun book -> { e with Routines = book })
         | RecordValidation r ->
             Routines.recordRun r.Run e.Routines

@@ -182,7 +182,7 @@ let tests =
               let r: RoutineRef =
                   { Id = "decomp"
                     Version = "1.0"
-                    DefinitionHash = "sha256:def1" }
+                    DefinitionHash = "sha256:" + String.replicate 64 "1" }
 
               let reg: RoutineRegistration =
                   { Routine = r

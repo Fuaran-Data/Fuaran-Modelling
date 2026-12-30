@@ -429,6 +429,19 @@ format, hash and row count. `Conformance.pinnedManifestDigest` moves again, for 
 vector, byte or hash moves, and the seam tag stays at 1.6. A backend that compares the hash alone, or that refuses
 a `null` row count beside a known one, passed `Conformance.runStateful` before, and fails it now.
 
+The same draft then holds a routine's definition hash to a content address from registration
+([D70](DECISIONS.md#d70--a-routines-definition-hash-is-a-content-address-from-registration-and-an-older-record-still-replays)),
+and in behaviour that is breaking. In `Fuaran.Modelling`, `Routines.register` and `Session.submit` refuse a new
+registration whose hash is not `sha256:` and 64 lowercase hex digits, as `MalformedRoutine`, where any hash that
+was not blank passed. In `Fuaran.Modelling.Execution`, `Registry.isContentAddress` accepts that form alone, so
+`Codec` refuses a `specHash` or a cited `definitionHash` that names another algorithm or is not 64 digits long.
+In the types it is additive: `Routines` gains `isContentAddress`, `Contract` gains `routineAddressLaw`, and
+`Contract.laws` one entry. A record that already holds another form loads, folds and replays to the same bytes
+and hashes, and its routine may be the predecessor of a new version. A host that rebuilds a session by submitting
+such a record's ops again is refused, and loads it with `Session.ofJsonl` instead. `0.10.0` is not tagged and no
+public consumer pins it, so the change rides the draft. `Conformance.pinnedManifestDigest` does not move, and the
+seam tag stays at 1.6.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

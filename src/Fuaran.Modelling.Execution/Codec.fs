@@ -1139,7 +1139,7 @@ module Codec =
         | _ -> Ok()
 
     let validateSubmission (s: FitSubmission) : Result<unit, ReadRefusal> =
-        if s.SpecHash = "" || not (Registry.isContentAddress s.SpecHash) then
+        if not (Registry.isContentAddress s.SpecHash) then
             refuse
                 RejectClass.submissionSpecHashAbsent
                 (InvalidSubmission "specHash is empty or is not a content address")

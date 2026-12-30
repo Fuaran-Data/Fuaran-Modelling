@@ -202,6 +202,13 @@ module Contract =
           RegisteredBy = "curator"
           RegisteredAt = "2026-01-01T00:00:00Z" }
 
+    /// The same registration as a record made before D70 could hold it: a bare digest.
+    let private unaddressedRegistration: RoutineRegistration =
+        { routineRegistration with
+            Routine =
+                { routineRef with
+                    DefinitionHash = String.replicate 64 "c" } }
+
     let private vectorRun: VectorRun =
         { Routine = routineRef
           VectorSetHash = "sha256:" + String.replicate 64 "b"
@@ -1085,6 +1092,10 @@ module Contract =
           "[{\"expectation\":{\"$type\":\"sign\",\"polarity\":\"positive\"},\"force\":{\"$type\":\"hard\"},\"id\":\"c1\",\"quantity\":\"estimate\",\"routine\":{\"definitionHash\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"additive-decomposition\",\"version\":\"1\"},\"source\":\"fixture-source\",\"strength\":\"typical\"}]"
           Wire.renderOp (RegisterRoutine { Registration = routineRegistration }),
           "{\"$type\":\"registerRoutine\",\"registration\":{\"dialects\":[\"reference\"],\"outputs\":[{\"quantity\":\"share\"}],\"reason\":\"decompose each fit into term shares\",\"registeredAt\":\"2026-01-01T00:00:00Z\",\"registeredBy\":\"curator\",\"routine\":{\"definitionHash\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"additive-decomposition\",\"version\":\"1\"}}}"
+          // A registration recorded before its hash had to be a content address (D70): the literal
+          // was written by the build before that rule, and is still what the op encodes to.
+          Wire.renderOp (RegisterRoutine { Registration = unaddressedRegistration }),
+          "{\"$type\":\"registerRoutine\",\"registration\":{\"dialects\":[\"reference\"],\"outputs\":[{\"quantity\":\"share\"}],\"reason\":\"decompose each fit into term shares\",\"registeredAt\":\"2026-01-01T00:00:00Z\",\"registeredBy\":\"curator\",\"routine\":{\"definitionHash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"id\":\"additive-decomposition\",\"version\":\"1\"}}}"
           Wire.renderOp (ValidateRoutine validation),
           "{\"$type\":\"validateRoutine\",\"acceptedAt\":\"2026-01-02T00:00:00Z\",\"acceptedBy\":{\"id\":\"curator\",\"kind\":\"person\"},\"reason\":\"the vectors pass and the shares add to one\",\"routine\":{\"definitionHash\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"id\":\"additive-decomposition\",\"version\":\"1\"},\"vectorSetHash\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
           Wire.renderOp (
@@ -2839,6 +2850,95 @@ module Contract =
                      unattributed
                      asOf)
 
+    /// A routine's definition hash is a content address from registration (D70):
+    ///
+    ///   * no near miss of the form may be newly registered, and the form itself may;
+    ///   * a history already holding such a registration loads, folds and serialises to the same
+    ///     bytes, and a new version may derive from the routine it registers.
+    let routineAddressLaw (hashFn: HashFn) : LawResult =
+        let actor = Human "contract"
+        let digits n = String.replicate n "c"
+
+        let registering (hash: string) =
+            RegisterRoutine
+                { Registration =
+                    { routineRegistration with
+                        Routine =
+                            { routineRef with
+                                DefinitionHash = hash } } }
+
+        let malformed (r: Result<string * Session, Rejection>) =
+            match r with
+            | Error(RoutineRefused(MalformedRoutine _)) -> true
+            | _ -> false
+
+        let seed =
+            Seed
+                { StateId = "s1"
+                  Label = "root"
+                  Payload = payload "{\"x\":0}" "h1" }
+
+        match Session.submit hashFn actor seed Session.empty with
+        | Error r -> law "routine-address" false ("the seed was refused: " + Rejection.describe r)
+        | Ok(_, seeded) ->
+            let admitted =
+                [ digits 64
+                  "sha256:"
+                  "sha256:" + digits 63
+                  "sha256:" + digits 65
+                  "sha256:" + String.replicate 64 "C"
+                  "sha256:" + String.replicate 64 "g"
+                  "SHA256:" + digits 64
+                  "sha512:" + digits 128
+                  " sha256:" + digits 64 ]
+                |> List.filter (fun hash -> not (malformed (Session.submit hashFn actor (registering hash) seeded)))
+
+            let address =
+                Session.submit hashFn actor (registering ("sha256:" + digits 64)) seeded
+                |> Result.isOk
+
+            // The history an earlier build wrote: the node is appended to the graph as that build
+            // appended it, since `Session.submit` no longer will.
+            let recorded =
+                Dag.appendOn
+                    (OpStream.canonical hashFn Session.witness)
+                    actor
+                    (RegisterRoutine { Registration = unaddressedRegistration })
+                    [ seeded.Cursor ]
+                    seeded.Dag
+                |> Result.mapError DagAppendFault.toString
+                |> Result.map (fun written -> Dag.toJsonl Wire.renderOp written.Dag)
+
+            let replays =
+                recorded
+                |> Result.bind (fun text ->
+                    Session.ofJsonl hashFn text
+                    |> Result.map (fun loaded ->
+                        let successor =
+                            RegisterRoutine
+                                { Registration =
+                                    { routineRegistration with
+                                        Routine = { routineRef with Version = "2" }
+                                        Derivation =
+                                            Some
+                                                { Predecessor = unaddressedRegistration.Routine
+                                                  Payload = "{}" } } }
+
+                        Session.toJsonl loaded = text
+                        && Routines.status unaddressedRegistration.Routine loaded.Record.Routines = Some
+                            RoutineRegistered
+                        && Result.isOk (Session.submit hashFn actor successor loaded)))
+
+            let holds = List.isEmpty admitted && address && replays = Ok true
+
+            law
+                "routine-address"
+                holds
+                (if holds then
+                     "no hash but a content address is newly registered; a record holding another form replays unchanged"
+                 else
+                     sprintf "admitted=%A address=%b replays=%A" admitted address replays)
+
     /// Every law, in one pass. A host that runs this and gets all-passed has certified
     /// the substrate's promises against its own build.
     let laws (hashFn: HashFn) : LawResult list =
@@ -2863,7 +2963,8 @@ module Contract =
           criterionKillLaw ()
           specificationDocumentLaw ()
           promotionLaw ()
-          routinesLaw () ]
+          routinesLaw ()
+          routineAddressLaw hashFn ]
 
     /// The laws as a single verdict.
     let certify (hashFn: HashFn) : Result<unit, string> =

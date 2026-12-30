@@ -450,8 +450,10 @@ type IRoutineCatalogue =
 ```
 
 **Declaring and binding.** Each declaration is a routine's identity — an id, a version and a
-**definition hash**, which you mint over the routine's definition by your own rule — with a description
-and the output quantities it produces, each one your output catalogue declares, in its unit. `Run` is
+**definition hash**, which you mint over the routine's definition by your own rule and state as a content
+address, `sha256:` and 64 lowercase hex digits — with a description and the output quantities it produces,
+each one your output catalogue declares, in its unit. A record refuses to register any other form
+(`malformedRoutine`), because the execution wire could not carry a citation of it. `Run` is
 the binding: it executes the routine over a fitted artifact. The manager never runs a routine itself.
 `Seam.runRoutine` checks the identity against the record and against your declaration before the run
 and stamps every quantity the run reports with the routine after it, refusing by name: a routine the

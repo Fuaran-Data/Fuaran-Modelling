@@ -1483,8 +1483,8 @@ let outputProjectionTests =
           }
 
           test "a routine the wire cannot cite is refused, never carried without its citation" {
-              // The record checks only that a definition hash is stated (D53); the wire's is a
-              // content address (D65).
+              // No new registration states one (D70), but a record made before that rule may still
+              // cite a routine by a bare digest, and the wire's is a content address (D65).
               let cited: Fuaran.Modelling.RoutineRef =
                   { Id = "additive-decomposition"
                     Version = "1"
@@ -1524,4 +1524,71 @@ let outputProjectionTests =
                         { cited with
                             DefinitionHash = Digest.sha256 "another definition" } ])
               |> uncarriable RejectClass.scorecardRoutineDuplicate
+          }
+
+          test
+              "a definition hash is registered exactly where the wire carries it, and the specification's pattern agrees" {
+              // The rule is stated twice, once in the manager and once in the mirror, because the
+              // manager takes no reference on this package (D70). The specification's schema is what
+              // both must agree with, so its pattern is read and put to the same probes. `\z` for
+              // `$`, because .NET's `$` also matches before a final newline and the schema's does not.
+              let pattern = SpecCorpus.contentAddressPattern ()
+              Expect.stringEnds pattern "$" "the pattern is anchored at its end"
+
+              let specified (hash: string) =
+                  System.Text.RegularExpressions.Regex.IsMatch(hash, pattern.Substring(0, pattern.Length - 1) + "\\z")
+
+              let address = Digest.sha256 "a definition"
+              let hex = address.Substring 7
+
+              let probes =
+                  [ address
+                    ""
+                    ":"
+                    hex
+                    "sha256"
+                    "sha256:"
+                    ":" + hex
+                    "sha256:" + hex.Substring 1
+                    address + "0"
+                    address + "\n"
+                    " " + address
+                    "sha256:" + hex.ToUpperInvariant()
+                    "SHA256:" + hex
+                    "sha256:" + String.replicate 64 "g"
+                    "sha256:sha256:" + hex.Substring 7
+                    "sha512:" + hex + hex
+                    "sha512:" + hex
+                    "md5:" + hex.Substring 32 ]
+
+              for hash in probes do
+                  let r: Fuaran.Modelling.RoutineRef =
+                      { Id = "additive-decomposition"
+                        Version = "1"
+                        DefinitionHash = hash }
+
+                  let registered =
+                      Fuaran.Modelling.Routines.register
+                          { Routine = r
+                            Dialects = [ "reference" ]
+                            Outputs = [ { Quantity = "share"; Unit = None } ]
+                            Derivation = None
+                            Reason = "decompose each fit into term shares"
+                            RegisteredBy = "curator"
+                            RegisteredAt = "2026-01-01T00:00:00Z" }
+                          Fuaran.Modelling.Routines.empty
+                      |> Result.isOk
+
+                  let crosses =
+                      Bridge.toWireOutputSnapshot
+                          pinnedKey
+                          (withQuantities
+                              [ { quantity "share" "price" (Some "1") (Fuaran.Modelling.Scalar 0.75) with
+                                    Routine = Some r } ])
+                      |> Result.isOk
+
+                  Expect.equal registered (hash = address) (sprintf "registered: %A" hash)
+                  Expect.equal registered (specified hash) (sprintf "the schema: %A" hash)
+                  Expect.equal crosses registered (sprintf "crosses where it registers: %A" hash)
+                  Expect.equal (Registry.isContentAddress hash) registered (sprintf "the mirror: %A" hash)
           } ]

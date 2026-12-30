@@ -140,25 +140,17 @@ module ReferenceExecutor =
             .Replace('+', '-')
             .Replace('/', '_')
 
-    let private decodeCursor (cursor: string) : string option =
-        try
-            let padded = cursor.Replace('-', '+').Replace('_', '/')
-
-            let padded =
-                match padded.Length % 4 with
-                | 0 -> padded
-                | n -> padded + System.String('=', 4 - n)
-
-            Some(System.Text.Encoding.UTF8.GetString(System.Convert.FromBase64String padded))
-        with _ ->
-            None
-
     /// One page of an addressed, ordered collection.
+    ///
+    /// `issued` is every cursor this executor has handed out, with the position it names,
+    /// and it is the only thing a cursor is read by: one a caller built is not in it,
+    /// whatever its text would decode to (§5.5).
     ///
     /// An exhausted or unrecognised cursor is REFUSED, never silently restarted from
     /// the beginning: a silent restart turns a paging loop into an infinite one, and
     /// the caller has no way to tell that it happened.
     let private paginate
+        (issued: System.Collections.Generic.Dictionary<string, string>)
         (limit: int)
         (cursor: string option)
         (keyed: (string * 'T) list)
@@ -170,9 +162,9 @@ module ReferenceExecutor =
             match cursor with
             | None -> Ok ordered
             | Some c ->
-                match decodeCursor c with
-                | None -> Error(InvalidQuery("cursor is not one this executor issued: '" + c + "'"))
-                | Some key ->
+                match issued.TryGetValue c with
+                | false, _ -> Error(InvalidQuery("cursor is not one this executor issued: '" + c + "'"))
+                | true, key ->
                     match ordered |> List.tryFindIndex (fun (k, _) -> k = key) with
                     | None -> Error(InvalidQuery("cursor names a position that no longer exists: '" + c + "'"))
                     | Some i -> Ok(ordered |> List.skip (i + 1))
@@ -184,7 +176,12 @@ module ReferenceExecutor =
 
             let next =
                 if remaining > 0 then
-                    taken |> List.tryLast |> Option.map (fst >> encodeCursor)
+                    taken
+                    |> List.tryLast
+                    |> Option.map (fun (key, _) ->
+                        let cursor = encodeCursor key
+                        issued[cursor] <- key
+                        cursor)
                 else
                     None
 
@@ -221,6 +218,9 @@ module ReferenceExecutor =
             match Codec.validateOutcome outcome with
             | Ok() -> registered[outcome.CompositeKeyHash] <- (None, outcome)
             | Error r -> invalidArg "held" (outcome.CompositeKeyHash + ": " + r.Detail)
+
+        // One entry for each position paged past, so never more than there are outcomes.
+        let issuedCursors = System.Collections.Generic.Dictionary<string, string>()
 
         let vintages = ResizeArray<VintageRef>(config.Vintages)
         let mutable spent = held.Spent
@@ -438,7 +438,7 @@ module ReferenceExecutor =
                     |> Seq.filter (snd >> matches)
                     |> Seq.map (fun (k, (_, o)) -> k, o)
                     |> List.ofSeq
-                    |> paginate query.Page.Limit query.Page.Cursor
+                    |> paginate issuedCursors query.Page.Limit query.Page.Cursor
                     |> Result.map (fun (outcomes, next) ->
                         { Outcomes = outcomes
                           NextCursor = next })
@@ -511,7 +511,7 @@ module ReferenceExecutor =
                             )
                         | _ -> None)
                     |> List.ofSeq
-                    |> paginate query.Page.Limit query.Page.Cursor
+                    |> paginate issuedCursors query.Page.Limit query.Page.Cursor
                     |> Result.map (fun (artifacts, next) ->
                         { Artifacts = artifacts
                           NextCursor = next })

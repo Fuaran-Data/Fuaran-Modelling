@@ -413,6 +413,14 @@ existing vector, byte or hash moves, and the seam tag stays at 1.6. A backend ce
 `Conformance.runStateful` is now asked to submit and to score, so one that passed the two earlier vectors may
 fail the new ones.
 
+The same draft then has the reference executor refuse a cursor it did not issue
+([D68](DECISIONS.md#d68--the-reference-executor-keeps-the-cursors-it-issued-and-reads-a-cursor-by-nothing-else)).
+No type or signature changes. In behaviour one thing tightens, in `Fuaran.Modelling.Execution` alone: a cursor a
+caller built over a key it knew was paged from, and is now refused as `invalidQuery`. A cursor the executor
+issued pages as it did, and only there: one kept from an earlier instance is refused until the new one issues it.
+`Conformance.pinnedManifestDigest` moves again, for one added vector; no existing vector, byte or hash moves, and the seam tag stays at 1.6. A
+backend that pages from any cursor it can decode passed `Conformance.runStateful` before, and fails it now.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

@@ -2285,3 +2285,36 @@ it is composed without scoring, and `createHolding` takes what the executor star
 `createHolding` a different second parameter, and both exist only in the untagged `0.10.0` draft, so the change
 rides it. The manifest pin moves once, for seven added entries; no existing vector, byte or hash moves, and the
 seam tag stays at `1.6`.
+
+## D68 — The reference executor keeps the cursors it issued, and reads a cursor by nothing else
+
+The execution specification has always refused a cursor the executor did not issue (its §5.5 and §7.9). The
+reference executor read a cursor by decoding it: the text is the base64url of an outcome's key, so a caller
+who knew a registered key could write one, and was given a page from it (Phase 130). The reference executor
+is what another is compared with, and D64's vector did not catch it, because that vector's cursor decodes to
+nothing the executor holds.
+
+**It keeps a record of what it issued.** Each cursor it returns is entered with the position it names, and a
+cursor not entered is refused as `query-cursor-invalid`. Nothing decodes a cursor any more. The record is as
+long-lived as the outcomes are, and holds one entry for each position paged past, so never more than there
+are outcomes.
+
+**A cursor that proves its own issue was the alternative.** An executor that restarts, or runs as several
+processes over one store, wants one, because it has nowhere to keep a record. It needs a secret, though, and
+this executor could only draw one from an ambient source, which it does not read, or derive one from its
+configuration, which any caller could do too. The interface asks for neither: the cursor stays opaque, and an
+executor may recognise its own however it likes.
+
+**The text is unchanged.** A caller can therefore still write the text of a cursor before it is issued, and
+is refused; once the executor has issued that text it is the executor's cursor, whoever holds it.
+
+**A cursor is not bound to its query.** The specification does not say whether a cursor is good only for the
+query it was issued for, and it is left open there, since settling it either way could fail an executor that
+conforms today. Here an issued cursor pages as it did before: it names a position in one order that every query
+shares, so another filter or another limit continues from the same place, and a filter that leaves the position
+out is refused.
+
+**Stability.** Additive in the types: none changes. In behaviour one thing tightens, and only for a caller
+that built its own cursor, which the interface already forbade. It rides the untagged `0.10.0` draft. The
+manifest pin moves once, for one added entry; no existing vector, byte or hash moves, and the seam tag stays at
+`1.6`.

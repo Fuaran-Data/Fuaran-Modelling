@@ -412,6 +412,66 @@ let referenceExecutorTests =
               | Error refusal -> Expect.equal (Refusal.wireClass refusal) "invalidQuery" "refused as an invalid query"
           }
 
+          test "a cursor built over a registered key is refused until the executor issues it" {
+              // D68 — the text is exactly what this executor would write, so what refuses it
+              // is that it was never handed out, and nothing about how it reads.
+              let port = executor ()
+
+              for i in 1..3 do
+                  Port.submitOne port "batch-built" (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
+                  |> ignore
+
+              let query page =
+                  { SpecHashes = []
+                    Vintages = []
+                    Statuses = []
+                    BatchId = None
+                    Page = page }
+
+              let keys (page: OutcomePage) =
+                  page.Outcomes |> List.map (fun o -> o.CompositeKeyHash)
+
+              let all =
+                  match port.GetOutcomes(query (Page.first 10)) with
+                  | Ok page -> keys page
+                  | Error refusal -> failtestf "the query was refused: %s" (Refusal.describe refusal)
+
+              let built =
+                  System.Convert
+                      .ToBase64String(System.Text.Encoding.UTF8.GetBytes(List.head all))
+                      .TrimEnd('=')
+                      .Replace('+', '-')
+                      .Replace('/', '_')
+
+              let from cursor = { Cursor = Some cursor; Limit = 10 }
+
+              let refused what answer =
+                  match answer with
+                  | Ok _ -> failtestf "%s paged from a cursor the executor never issued" what
+                  | Error refusal -> Expect.equal (Refusal.wireClass refusal) "invalidQuery" what
+
+              refused "outcomes" (port.GetOutcomes(query (from built)) |> Result.map ignore)
+
+              refused
+                  "artifacts"
+                  (port.QueryArtifacts
+                      { ArtifactKeyHashes = []
+                        Page = from built }
+                   |> Result.map ignore)
+
+              match port.GetOutcomes(query (Page.first 1)) with
+              | Error refusal -> failtestf "the first page was refused: %s" (Refusal.describe refusal)
+              | Ok first -> Expect.equal first.NextCursor (Some built) "the executor issues that very text"
+
+              // An issued cursor is good for as long as the executor is, not for one use.
+              for _ in 1..2 do
+                  match port.GetOutcomes(query (from built)) with
+                  | Error refusal -> failtestf "an issued cursor was refused: %s" (Refusal.describe refusal)
+                  | Ok rest -> Expect.equal (keys rest) (List.tail all) "and pages from where it left off"
+
+              refused "another executor" ((executor ()).GetOutcomes(query (from built)) |> Result.map ignore)
+          }
+
           test "an out-of-range page limit is refused" {
               let port = executor ()
 

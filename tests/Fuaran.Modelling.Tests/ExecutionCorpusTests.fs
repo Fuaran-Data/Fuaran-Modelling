@@ -70,6 +70,14 @@ let private resolvedAs (v: VintageRef) : Result<ResolvedVintage, Refusal> =
           CreatedAt = "1970-01-01T00:00:00+00:00"
           IsLatest = true }
 
+/// The cursor a caller builds over a key it knows: its unpadded base64url.
+let private cursorOver (key: string) =
+    System.Convert
+        .ToBase64String(System.Text.Encoding.UTF8.GetBytes key)
+        .TrimEnd('=')
+        .Replace('+', '-')
+        .Replace('/', '_')
+
 let private expectFailure (code: string) (results: CheckResult list) =
     let failed = Conformance.failedCodes results
 
@@ -292,7 +300,7 @@ let corpusTests =
           }
 
           test "the refusals decided against executor state are certified against the reference executor" {
-              // D64, D67 — no document provokes any of these classes. Each
+              // D64, D67, D68 — no document provokes any of these classes. Each
               // is asserted to have been refused for its state AND to have left the control
               // answered: an executor that refused everything would pass the first alone.
               let vectors = stateful ()
@@ -306,10 +314,11 @@ let corpusTests =
                         Some RejectClass.submissionProviderUnknown, "unknownProvider"
                         Some RejectClass.submissionBudgetSpent, "budgetDenied"
                         Some RejectClass.queryCursorInvalid, "invalidQuery"
+                        Some RejectClass.queryCursorInvalid, "invalidQuery"
                         Some RejectClass.scoreArtifactNotFound, "notFound"
                         Some RejectClass.scoreInputUnavailable, "scoreRefused"
                         Some RejectClass.scoreSurfaceUnavailable, "substrateUnavailable" ])
-                  "one vector for each class, under the refusal §7.9 gives it"
+                  "a vector for each class, two for a cursor, under the refusal §7.9 gives it"
 
               let ran = results ()
 
@@ -646,6 +655,47 @@ let goRedTests =
                    |> List.map (fun s -> s.Vector.Id, ExecutionCodes.stateIgnored)
                    |> List.sort)
                   "each vector fails, and only because the request was answered"
+          }
+
+          test "an executor that pages from any cursor it can decode is caught, by one vector alone" {
+              // D68 — what the reference executor itself did. The first cursor vector passes
+              // it, because that one's text decodes to nothing it holds.
+              let everything (inner: Answers) =
+                  match
+                      inner.Query
+                          { SpecHashes = []
+                            Vintages = []
+                            Statuses = []
+                            BatchId = None
+                            Page = Page.first Page.maxLimit }
+                  with
+                  | Ok page -> page.Outcomes
+                  | Error refusal -> failtestf "the outcomes were not read: %s" (Refusal.describe refusal)
+
+              let decoding =
+                  answering (fun inner ->
+                      { inner with
+                          Query =
+                              fun q ->
+                                  let named =
+                                      q.Page.Cursor
+                                      |> Option.bind (fun cursor ->
+                                          everything inner
+                                          |> List.tryFindIndex (fun o -> cursorOver o.CompositeKeyHash = cursor))
+
+                                  match inner.Query q, named with
+                                  | Error(InvalidQuery _), Some at ->
+                                      Ok
+                                          { Outcomes = everything inner |> List.skip (at + 1)
+                                            NextCursor = None }
+                                  | answer, _ -> answer })
+
+              Expect.equal
+                  (runStatefulAs decoding
+                   |> List.filter (fun r -> not r.Passed)
+                   |> List.map (fun r -> r.Vector, r.Code))
+                  [ "registry-query/stateful-cursor-constructed", ExecutionCodes.stateIgnored ]
+                  "the constructed cursor was answered, and nothing else is wrong with it"
           }
 
           test "an executor that refuses every request, or refuses under another class, is caught" {

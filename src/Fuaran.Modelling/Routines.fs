@@ -130,8 +130,9 @@ type RoutineBook = { Entries: RoutineEntry list }
 /// What the manager refuses about a routine, in one vocabulary for the fold, the scoring gates
 /// and the seam.
 type RoutineRefusal =
-    /// A blank id, version or definition hash, a registration with no output, or a run with no
-    /// vector-set hash or no result.
+    /// A blank id, version or definition hash, a new registration whose definition hash is not a
+    /// content address (D70), a registration with no output, or a run with no vector-set hash or
+    /// no result.
     | MalformedRoutine of id: string * version: string * reason: string
     | DuplicateRoutine of id: string * version: string
     | UnknownRoutine of id: string * version: string

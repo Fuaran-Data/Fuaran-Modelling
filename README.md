@@ -266,8 +266,9 @@ prune in three recorded ways and never by deleting, and add no op kind
 - **The front** — `Selection`: the branches **not dominated under the declared criteria**, over statistics
   and outputs. It names what the evidence cannot separate and never a winner; whatever is left off it is
   listed with its reason. A declared tie-break proposes and resolves nothing.
-- **Kill by criterion** — a `Curate` naming the hard criterion and the value that failed. A `Keep` cannot
-  lift it, and the branch refuses every move into it except one a remedy grants.
+- **Kill by criterion** — a `Curate` naming the hard criterion and the value that failed, and the quantity
+  the scorecard row read (name, scope, unit) where the row names one. A `Keep` cannot lift it, and the
+  branch refuses every move into it except one a remedy grants.
 - **Set aside** — a `Curate` naming the dominating alternative and the axes. It returns by derivation, not
   by an op: when the domination no longer holds, the branch is on the front again.
 - **Budget exhausted** — a `Curate` naming the budget and what was left unexpanded. It rejects nothing.
@@ -457,9 +458,14 @@ correction surface names evidence rather than an act; consensus is derived and i
 an empty declaration; the tension surface finds both directions and finds nothing where the two axes
 agree; the assent surface names a position rather than a ranking; an undeclared margin derives no
 indistinguishability set where a declared one derives exactly the branches within it, and only ones
-that were genuine alternatives; that surface names a relation rather than an order; and a promotion
-rule with no band promotes nothing, never promotes a re-specification, and a rollback restores the prior
-version while every earlier resolution stands.
+that were genuine alternatives; that surface names a relation rather than an order; a gate never
+compares across units; a metric series is compared in one unit only; output criteria are
+pre-registered, cited and respected, and only a hard one removes a branch; a kill by criterion carries
+what its scorecard row read; the model specification document's corpus passes, its bytes do not depend
+on the order of the description, its address is a digest of its own, and an empty member adds no key; a
+promotion rule with no band promotes nothing, never promotes a re-specification, and a rollback restores
+the prior version while every earlier resolution stands; and only a routine a person has validated acts,
+until it is retired.
 
 A conformance suite that lives only in this repo's tests certifies this repo. Shipping it certifies
 anyone's.

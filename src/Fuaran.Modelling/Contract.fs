@@ -2256,8 +2256,6 @@ module Contract =
 
         law "series-units" (List.isEmpty failures) (String.concat "; " failures)
 
-    /// Every law, in one pass. A host that runs this and gets all-passed has certified
-    /// the substrate's promises against its own build.
     /// Output criteria are pre-registered, cited and respected (D46). Four claims over the
     /// indistinguishability fixture:
     ///
@@ -2841,6 +2839,8 @@ module Contract =
                      unattributed
                      asOf)
 
+    /// Every law, in one pass. A host that runs this and gets all-passed has certified
+    /// the substrate's promises against its own build.
     let laws (hashFn: HashFn) : LawResult list =
         [ defaultDenyLaw ()
           refusalEnumeratesLaw ()

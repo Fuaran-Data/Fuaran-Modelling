@@ -1862,7 +1862,8 @@ for addition, and the schema enforces only the lexical rule.
 and is refused against the cursors the executor issued; a carried content ref is refused against the
 executor's own resolution. A reject vector is one document, so neither can be one, and §7.9 says so rather
 than leaving the absence to be rediscovered. This library's reader refuses neither, because neither is a
-property of the document it reads: both belong to the executor behind the port.
+property of the document it reads: both belong to the executor behind the port. (Both have a row and a
+vector since D64, of a kind that states the executor's side.)
 
 **The specification now checks its own coverage.** Its validator refuses a §7.9 row with no vector and a
 reject vector naming no row, so a class the text names and tabulates cannot again go unexercised. Nothing
@@ -2137,3 +2138,35 @@ still produces move no public surface from `0.53.0`, and no source here changed.
 
 **Stability.** A dependency-pin move only: no public type, signature, persisted byte or hash changes, and
 `<Version>` does not move. The seam tag stays at `1.6`.
+
+## D64 — A refusal decided against executor state is certified at the executor, with a control beside it
+
+D55 left two classes with no vector, `vintage-content-ref-mismatch` and `query-cursor-invalid`, because no
+document provokes either. An executor could therefore pass the whole corpus and still restart a query on a
+bad cursor, or silently prefer one side of a mismatched vintage. The specification now has a vector kind
+for them, `stateful-reject` (its §9.1.1): a sound request, the documents the executor has already answered
+with, and the refusal it must make (Phase 126).
+
+**The gap was real here.** The in-memory reference executor matched a vintage on its dataset and version and
+ignored a carried content ref, so `ResolveVintage`, `SubmitFits` and `Score` each took their own side of a
+mismatch without saying so. All three now refuse it as `invalidSubmission`, on the receipt for a submitted
+item. Nothing had asked, which is the argument for the vector. A row count is compared only where both sides
+state one: `null` says its holder does not know, which contradicts nothing, and the hash already names the
+bytes.
+
+**The vectors run against an executor, not the mirror.** The reader must accept each request, since nothing
+in it is wrong, so `Conformance.runStateful` takes a function that composes a backend in the stated state
+and asks that backend. `Conformance.run` supplies the reference executor; another executor's author supplies
+theirs. `ReferenceExecutor.createHolding` is what lets the reference start from stated outcomes.
+
+**Each vector runs with a control.** An executor that refused every cursor would satisfy the cursor vector.
+So the harness also makes a request the same state does not condemn, the executor's own resolution carried
+back or a cursor it has just issued, and fails the vector if that is refused.
+
+**`Vector` and `Manifest` do not grow.** The state and the refusal are read by `Conformance.statefulVectors`
+into a type of their own, `StatefulVector`. A field on `Vector` would have broken every consumer that builds
+one, for members only one kind of vector has.
+
+**Stability.** Additive in the types and tighter in one behaviour, the reference executor's refusal above.
+`0.9.1` is tagged, so `<Version>` moves to the `0.10.0` draft. The manifest pin moves once, for two added
+entries; no existing vector, byte or hash moves. The seam tag stays at `1.6`.

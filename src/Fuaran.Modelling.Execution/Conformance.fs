@@ -25,6 +25,12 @@ namespace Fuaran.Modelling.Execution
 //      manifest names. This catches the drift the pin cannot: a mirror that
 //      re-pinned without re-reading.
 //
+//  One kind of vector asks something of an EXECUTOR rather than of the mirror. A
+//  `stateful-reject` vector (§9.1.1) is a sound document that only the state of the
+//  executor it is put to condemns, so it is run against a backend composed in that
+//  state: by `run` against the in-memory reference executor, and by `runStateful`
+//  against whatever backend its caller composes.
+//
 //  And two things the corpus asks of a HARNESS rather than of an emitter, both
 //  implemented here because a conformance suite is exactly the kind of code that
 //  passes by doing nothing:
@@ -72,7 +78,7 @@ type Vector =
         /// reject vector is a SUBMITTER's pre-emit obligation, because the executor is
         /// forbidden to check it.
         Profile: string
-        /// `round-trip` | `hash` | `reject` | `accept`.
+        /// `round-trip` | `hash` | `reject` | `accept` | `stateful-reject`.
         Kind: string
         File: string
         /// The digest of the fixture's own bytes.
@@ -84,7 +90,7 @@ type Vector =
         /// implementation that mints the wrong digest can see WHERE it diverged rather
         /// than only that it did.
         CanonicalPayload: string option
-        /// For a `reject` vector: the class the refusal must carry.
+        /// For a `reject` or `stateful-reject` vector: the class the refusal must carry.
         Reject: string option
         /// For an `accept` vector: how a conformant reader must interpret it.
         Interpretation: string option
@@ -102,6 +108,28 @@ type Manifest =
         ReservedFamilies: string list
         Profiles: Map<string, string list>
         Vectors: Vector list
+    }
+
+/// A `stateful-reject` vector (§9.1.1): a request a conformant reader accepts, and the
+/// executor state that condemns it.
+type StatefulVector =
+    {
+        /// The request, enumerated like any other vector.
+        Vector: Vector
+        /// The documents the executor has already answered with, each a vector of its own.
+        State: Vector list
+        /// The `class` of the §5.7 refusal the executor must answer with.
+        Refusal: string
+    }
+
+/// What a vector's `state` says of the executor, read (§9.1.1).
+type ExecutorState =
+    {
+        /// How the executor resolves each vintage named.
+        Resolutions: ResolvedVintage list
+        /// Pages the executor has returned: the outcomes it has registered, and the
+        /// cursors it has issued.
+        Pages: OutcomePage list
     }
 
 /// One check: which vector it ran under, which obligation it checked, and whether
@@ -145,6 +173,16 @@ module ExecutionCodes =
     /// check (§4.2 rule 2), because a party that verifies a hash it was handed has no
     /// conformant action available in the failing case.
     let preEmitCheckedByReader = "EXEC-PRE-EMIT-CHECKED-BY-READER"
+    /// A `stateful-reject` vector could not be run: its state is absent, unreadable, or
+    /// says nothing this harness can put an executor in.
+    let stateUnusable = "EXEC-STATE-UNUSABLE"
+    /// The executor answered a request its own state condemns.
+    let stateIgnored = "EXEC-STATE-IGNORED"
+    /// The executor refused such a request, as another refusal than the one named.
+    let stateRefusalDrift = "EXEC-STATE-REFUSAL-DRIFT"
+    /// The executor, in the same state, did not answer a request that state does not
+    /// condemn, so its refusal of the vector says nothing about the state.
+    let stateControlUnanswered = "EXEC-STATE-CONTROL-UNANSWERED"
 
 /// The harness.
 [<RequireQualifiedAccess>]
@@ -157,7 +195,7 @@ module Conformance =
     /// vectors, and re-pin in the same commit. A pin advanced by itself is a snapshot
     /// that has stopped being one.
     let pinnedManifestDigest =
-        "122bdbc018f76966a3a1f6205aca30a437799b06eaad27de85833f778694d3b6"
+        "2f73034d24f71d3fd97be3b716b6e4fe021063c0accfeb431cae321b5f4f9a1c"
 
     /// The families this snapshot implements. A manifest naming one that is not here
     /// is a specification that grew a shape the mirror does not model.
@@ -194,59 +232,78 @@ module Conformance =
                 | _ -> None)
         | _ -> []
 
+    let private vectorOf (v: JsonValue) : Vector =
+        { Id = str "id" v |> Option.defaultValue ""
+          Family = str "family" v |> Option.defaultValue ""
+          Profile = str "profile" v |> Option.defaultValue ""
+          Kind = str "kind" v |> Option.defaultValue ""
+          File = str "file" v |> Option.defaultValue ""
+          Sha256 = str "sha256" v |> Option.defaultValue ""
+          Digest = str "digest" v
+          CanonicalPayload = str "canonicalPayload" v
+          Reject = str "reject" v
+          Interpretation = str "interpretation" v }
+
+    /// The manifest's root and its vector entries, unread.
+    let private entriesOf (json: string) : Result<JsonValue * JsonValue list, string> =
+        match Canonical.parse json with
+        | Error detail -> Error("the corpus manifest does not parse: " + detail)
+        | Ok root ->
+            match prop "vectors" root with
+            | Some(JsonArray(_ :: _ as items)) -> Ok(root, items)
+            | _ -> Error "the corpus manifest enumerates no vectors"
+
     /// Parse the corpus manifest. Tolerant of members it does not know — adding one is
     /// additive, and a harness that refuses an unrecognised member is a harness that
     /// breaks on the next extension rather than reporting it.
     let parseManifest (json: string) : Result<Manifest, string> =
-        match Canonical.parse json with
-        | Error detail -> Error("the corpus manifest does not parse: " + detail)
-        | Ok root ->
-            let vectors =
-                match prop "vectors" root with
-                | Some(JsonArray items) ->
-                    items
-                    |> List.map (fun v ->
-                        { Id = str "id" v |> Option.defaultValue ""
-                          Family = str "family" v |> Option.defaultValue ""
-                          Profile = str "profile" v |> Option.defaultValue ""
-                          Kind = str "kind" v |> Option.defaultValue ""
-                          File = str "file" v |> Option.defaultValue ""
-                          Sha256 = str "sha256" v |> Option.defaultValue ""
-                          Digest = str "digest" v
-                          CanonicalPayload = str "canonicalPayload" v
-                          Reject = str "reject" v
-                          Interpretation = str "interpretation" v })
-                | _ -> []
-
+        entriesOf json
+        |> Result.map (fun (root, entries) ->
             let profiles =
                 match prop "profiles" root with
-                | Some(JsonObject fields) ->
-                    fields
-                    |> List.map (fun (k, v) ->
-                        k,
-                        (match v with
-                         | JsonArray items ->
-                             items
-                             |> List.choose (function
-                                 | JsonString s -> Some s
-                                 | _ -> None)
-                         | _ -> []))
-                    |> Map.ofList
+                | Some(JsonObject fields as listed) ->
+                    fields |> List.map (fun (k, _) -> k, strList k listed) |> Map.ofList
                 | _ -> Map.empty
 
-            if List.isEmpty vectors then
-                Error "the corpus manifest enumerates no vectors"
-            else
-                Ok
-                    { Specification = str "specification" root |> Option.defaultValue ""
-                      EnvelopeVersion =
-                        match prop "envelopeVersion" root with
-                        | Some(JsonNumber(v, _)) -> int v
-                        | _ -> 0
-                      Families = strList "families" root
-                      ReservedFamilies = strList "reservedFamilies" root
-                      Profiles = profiles
-                      Vectors = vectors }
+            { Specification = str "specification" root |> Option.defaultValue ""
+              EnvelopeVersion =
+                match prop "envelopeVersion" root with
+                | Some(JsonNumber(v, _)) -> int v
+                | _ -> 0
+              Families = strList "families" root
+              ReservedFamilies = strList "reservedFamilies" root
+              Profiles = profiles
+              Vectors = entries |> List.map vectorOf })
+
+    let private statefulKind = "stateful-reject"
+
+    /// The manifest's `stateful-reject` vectors, each with the state and the refusal its
+    /// entry carries beyond an ordinary vector's (§9.1.1). An entry that names no state,
+    /// no refusal, or a file the manifest does not enumerate is an error, because a vector
+    /// whose state is missing would be run against an executor in no particular state.
+    let statefulVectors (manifestText: string) : Result<StatefulVector list, string> =
+        entriesOf manifestText
+        |> Result.bind (fun (_, entries) ->
+            let byFile =
+                entries |> List.map vectorOf |> List.map (fun v -> v.File, v) |> Map.ofList
+
+            let read (entry: JsonValue) =
+                let v = vectorOf entry
+                let files = strList "state" entry
+
+                match str "refusal" entry, files |> List.filter (fun f -> not (byFile.ContainsKey f)) with
+                | _, unknown :: _ -> Error(v.Id + " states a document the manifest does not enumerate: " + unknown)
+                | None, _ -> Error(v.Id + " names no refusal")
+                | Some _, [] when List.isEmpty files -> Error(v.Id + " states no executor state")
+                | Some refusal, [] ->
+                    Ok
+                        { Vector = v
+                          State = files |> List.map (fun f -> byFile[f])
+                          Refusal = refusal }
+
+            (entries |> List.filter (fun e -> str "kind" e = Some statefulKind), Ok [])
+            ||> List.foldBack (fun entry acc ->
+                acc |> Result.bind (fun read' -> read entry |> Result.map (fun s -> s :: read'))))
 
     /// The vectors a profile must run: every vector in every family the manifest maps
     /// to that profile. Certifying a subset is not certifying.
@@ -505,11 +562,148 @@ module Conformance =
             | "hash" -> checkHash v text
             | "reject" -> checkReject v text
             | "accept" -> checkAccept v text
+            | kind when kind = statefulKind ->
+                [ fail
+                      v.Id
+                      ExecutionCodes.stateUnusable
+                      "a stateful-reject vector is run against an executor in its state: use `runStateful`" ]
             | unknown -> [ fail v.Id ExecutionCodes.familyUnknown ("unknown vector kind '" + unknown + "'") ]
 
         bytes :: behaviour
 
-    /// Run a whole profile against the corpus.
+    /// Read a vector's stated documents into the state they describe.
+    let private readState (load: Vector -> string) (state: Vector list) : Result<ExecutorState, string> =
+        (state, Ok { Resolutions = []; Pages = [] })
+        ||> List.foldBack (fun v acc ->
+            acc
+            |> Result.bind (fun read ->
+                match Codec.read (load v) with
+                | Ok(ResolvedVintageDoc r) ->
+                    Ok
+                        { read with
+                            Resolutions = r :: read.Resolutions }
+                | Ok(OutcomePageDoc p) -> Ok { read with Pages = p :: read.Pages }
+                | Ok other ->
+                    Error(
+                        v.Id
+                        + " is a "
+                        + Document.kindOf other
+                        + ", which states nothing of an executor"
+                    )
+                | Error refusal -> Error(v.Id + " was refused as '" + refusal.RejectClass + "': " + refusal.Detail)))
+
+    /// A request the same state does not condemn, asked of the same executor (§9.1.1).
+    /// `Error` says why it was not answered.
+    let private askControl
+        (backend: IModelExecutionBackend)
+        (state: ExecutorState)
+        (request: Document)
+        : Result<string, string> =
+        let answered what =
+            function
+            | Ok _ -> Ok what
+            | Error refusal -> Error(what + " was refused: " + Refusal.describe refusal)
+
+        match request with
+        | VintageRefDoc asked ->
+            match
+                state.Resolutions
+                |> List.tryFind (fun r -> r.Ref.DatasetId = asked.DatasetId && r.Ref.Version = asked.Version)
+            with
+            | None -> Error "the state does not resolve the vintage the request names"
+            | Some r ->
+                backend.ResolveVintage r.Ref
+                |> answered "the executor's own resolution, carried back"
+        | RegistryQueryDoc query ->
+            // A cursor's text is the executor's own, so the control's is one it issues now.
+            match backend.GetOutcomes { query with Page = Page.first 1 } with
+            | Ok { NextCursor = Some issued } ->
+                backend.GetOutcomes
+                    { query with
+                        Page = { query.Page with Cursor = Some issued } }
+                |> answered "a cursor the executor had just issued"
+            | Ok { NextCursor = None } -> Error "the executor issued no cursor over the stated outcomes"
+            | Error refusal -> Error("the first page was refused: " + Refusal.describe refusal)
+        | other -> Error("no operation answers a " + Document.kindOf other)
+
+    /// Run one `stateful-reject` vector against an executor (§9.1.1).
+    ///
+    /// `compose` builds the executor under test in the state the vector gives. The request
+    /// must round-trip like any sound document, the executor must refuse it as the refusal
+    /// the manifest names, and it must still answer a request the same state does not
+    /// condemn: without that last check an executor that refuses everything passes.
+    let runStateful
+        (compose: ExecutorState -> IModelExecutionBackend)
+        (load: Vector -> string)
+        (s: StatefulVector)
+        : CheckResult list =
+        let v = s.Vector
+        let text = load v
+
+        let behaviour =
+            match Codec.read text, readState load s.State with
+            // `checkRoundTrip` has already reported a request the reader refused.
+            | Error _, _ -> []
+            | _, Error detail -> [ fail v.Id ExecutionCodes.stateUnusable detail ]
+            | Ok request, Ok state ->
+                let backend = compose state
+
+                let answer =
+                    match request with
+                    | VintageRefDoc asked -> Some(backend.ResolveVintage asked |> Result.map ignore)
+                    | RegistryQueryDoc query -> Some(backend.GetOutcomes query |> Result.map ignore)
+                    | _ -> None
+
+                match answer with
+                | None ->
+                    [ fail v.Id ExecutionCodes.stateUnusable ("no operation answers a " + Document.kindOf request) ]
+                | Some answer ->
+                    let refusal =
+                        match answer with
+                        | Ok() ->
+                            fail
+                                v.Id
+                                ExecutionCodes.stateIgnored
+                                ("the executor answered a request its state condemns; it must be refused as '"
+                                 + Option.defaultValue "" v.Reject
+                                 + "'")
+                        | Error refusal when Refusal.wireClass refusal = s.Refusal ->
+                            pass v.Id ExecutionCodes.stateRefusalDrift ("refused: " + Refusal.describe refusal)
+                        | Error refusal ->
+                            fail
+                                v.Id
+                                ExecutionCodes.stateRefusalDrift
+                                ("expected '"
+                                 + s.Refusal
+                                 + "', got '"
+                                 + Refusal.wireClass refusal
+                                 + "': "
+                                 + Refusal.describe refusal)
+
+                    let control =
+                        match askControl backend state request with
+                        | Ok detail -> pass v.Id ExecutionCodes.stateControlUnanswered ("answered: " + detail)
+                        | Error detail -> fail v.Id ExecutionCodes.stateControlUnanswered detail
+
+                    [ refusal; control ]
+
+        checkFixtureBytes v text :: checkRoundTrip v text @ behaviour
+
+    /// The in-memory reference executor, in the state a vector gives: what `run` composes
+    /// for `runStateful`.
+    let referenceIn (state: ExecutorState) : IModelExecutionBackend =
+        ReferenceExecutor.createHolding
+            { ProviderId = "reference"
+              ProviderVersion = "1"
+              ProviderKinds = [ "reference" ]
+              Vintages = state.Resolutions |> List.map (fun r -> r.Ref)
+              Instant = "1970-01-01T00:00:00+00:00"
+              Quota = None
+              DiagnosticUnits = Map.empty }
+            (state.Pages |> List.collect (fun p -> p.Outcomes))
+
+    /// Run a whole profile against the corpus. A `stateful-reject` vector is run against
+    /// the in-memory reference executor; every other vector against this mirror.
     ///
     /// `load` reads a vector's bytes; it is the host's, because this library performs
     /// no IO. `manifestText` is passed as well as the parsed manifest so the pin can be
@@ -537,7 +731,17 @@ module Conformance =
                     ("the specification enumerates families this mirror does not model: "
                      + String.concat ", " unknownFamilies)
 
-        let results = selected |> List.collect (runVector load)
+        let stateful, statefulChecks =
+            match statefulVectors manifestText with
+            | Ok vectors -> vectors |> List.map (fun s -> s.Vector.Id, s) |> Map.ofList, []
+            | Error detail -> Map.empty, [ fail "manifest" ExecutionCodes.stateUnusable detail ]
+
+        let results =
+            selected
+            |> List.collect (fun v ->
+                match Map.tryFind v.Id stateful with
+                | Some s -> runStateful referenceIn load s
+                | None -> runVector load v)
 
         // §9.3 — assert that the number of vectors EXECUTED equals the number the
         // manifest enumerates. Not that they all passed: that the expected count ran.
@@ -572,7 +776,8 @@ module Conformance =
                      + string (List.length executed)
                      + " ran")
 
-        checkManifestPin manifestText :: familyCheck :: countCheck :: results
+        checkManifestPin manifestText :: familyCheck :: countCheck :: statefulChecks
+        @ results
 
     /// The whole run as one verdict, every failure named by its code.
     let certify

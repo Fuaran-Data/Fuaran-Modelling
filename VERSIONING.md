@@ -364,6 +364,19 @@ against every `Fuaran.Core.*` and `Fuaran.Compute.*` package that ships `fable/`
 class on .NET. No public type, signature, byte or hash moves; the seam tag stays at 1.6. `0.9.1` is ready
 to tag.
 
+### `0.10.0` (draft)
+
+The `0.10.0` draft opens past tagged `v0.9.1` with the refusals an executor decides against its own state
+([D64](DECISIONS.md#d64--a-refusal-decided-against-executor-state-is-certified-at-the-executor-with-a-control-beside-it)).
+In the types it is additive, and all of it in `Fuaran.Modelling.Execution`: `StatefulVector` and
+`ExecutorState` are new, `Conformance` gains `statefulVectors`, `runStateful` and `referenceIn`,
+`ReferenceExecutor` gains `createHolding`, `RejectClass` gains `vintageContentRefMismatch` and
+`ExecutionCodes` four codes. No existing type gains a case or a field and no signature moves. In behaviour
+one thing tightens, which is why this is a minor and not a patch: the reference executor refuses a carried
+content ref that is not its own resolution, where it used to prefer its own silently. A consumer that hands
+it one now gets `invalidSubmission`. `Conformance.pinnedManifestDigest` moves in the same commit, for two
+added vectors; no existing vector, byte or hash moves, and the seam tag stays at 1.6.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

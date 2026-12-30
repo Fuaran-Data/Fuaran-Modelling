@@ -22,9 +22,9 @@ namespace Fuaran.Modelling.Execution
 //  the reason this file is longer than "return a plausible record":
 //
 //    * it REFUSES, in the vocabulary of the interface — an unknown provider
-//      kind, an unresolvable vintage, a spent budget, an unusable cursor. A port
-//      whose refusal path is never exercised is a port whose refusal path does
-//      not work.
+//      kind, an unresolvable vintage, a vintage pinned to other bytes than the ones
+//      it resolves to, a spent budget, an unusable cursor. A port whose refusal path
+//      is never exercised is a port whose refusal path does not work.
 //    * it PAGES deterministically, ordered by an address that exists before the
 //      outcome is stored and never changes, so paging is stable while new
 //      outcomes are being registered.
@@ -102,6 +102,16 @@ module ReferenceExecutor =
           Version = version
           ContentRef = Some(contentRef datasetId version) }
 
+    /// Does a content ref a caller carried name the bytes this executor resolves to?
+    /// A row count is compared only where both sides state one: `null` says its holder
+    /// did not know, which contradicts nothing, and the hash already names the bytes.
+    let private sameContent (carried: ContentRef) (own: ContentRef) : bool =
+        carried.Format = own.Format
+        && carried.Hash = own.Hash
+        && (carried.RowCount.IsNone
+            || own.RowCount.IsNone
+            || carried.RowCount = own.RowCount)
+
     // ---- cursors -------------------------------------------------------------
 
     /// A cursor is OPAQUE to the caller. It is base64 of an address the executor
@@ -166,12 +176,16 @@ module ReferenceExecutor =
 
     // ---- the executor --------------------------------------------------------
 
-    /// Build a reference executor.
+    /// Build a reference executor that has already registered these outcomes.
+    ///
+    /// For putting an executor in a stated state: a conformance vector whose refusal
+    /// depends on what the executor holds says what that is (§9.1.1). The outcomes belong
+    /// to no batch this executor was handed, so a query that names a batch matches none.
     ///
     /// The state is closed over rather than exposed: a caller reads it back through the
     /// port, exactly as it would from anything else, because a reference implementation
     /// that offers a side door teaches its callers to use one.
-    let create (config: ReferenceExecutorConfig) : IModelExecutionBackend =
+    let createHolding (config: ReferenceExecutorConfig) (outcomes: FitOutcome list) : IModelExecutionBackend =
         // A provider whose own units are not unit text would emit outcomes no conformant
         // reader accepts; that is a defect in how this executor was composed, and it is
         // refused at composition rather than discovered at the first read.
@@ -183,14 +197,45 @@ module ReferenceExecutor =
         // Registered outcomes, addressed by composite-key hash; the batch that produced
         // each is kept beside it so a query can filter on it.
         let registered =
-            System.Collections.Generic.Dictionary<string, string * FitOutcome>()
+            System.Collections.Generic.Dictionary<string, string option * FitOutcome>()
+
+        for outcome in outcomes do
+            match Codec.validateOutcome outcome with
+            | Ok() -> registered[outcome.CompositeKeyHash] <- (None, outcome)
+            | Error r -> invalidArg "outcomes" (outcome.CompositeKeyHash + ": " + r.Detail)
 
         let vintages = ResizeArray<VintageRef>(config.Vintages)
         let mutable spent = 0.0
 
-        let resolveRef (v: VintageRef) : VintageRef option =
-            vintages
-            |> Seq.tryFind (fun known -> known.DatasetId = v.DatasetId && known.Version = v.Version)
+        // §5.2 — a carried content ref must match this executor's own resolution. Taking
+        // either side silently would fit, or score, bytes the caller did not pin.
+        let resolveRef (v: VintageRef) : Result<VintageRef, Refusal> =
+            let name = v.DatasetId + "@" + string v.Version
+
+            match
+                vintages
+                |> Seq.tryFind (fun known -> known.DatasetId = v.DatasetId && known.Version = v.Version)
+            with
+            | None -> Error(NotFound("vintage", name))
+            | Some known ->
+                match v.ContentRef with
+                | Some carried when not (known.ContentRef |> Option.exists (sameContent carried)) ->
+                    let own =
+                        known.ContentRef
+                        |> Option.map (fun c -> c.Hash)
+                        |> Option.defaultValue "no content ref"
+
+                    Error(
+                        InvalidSubmission(
+                            "vintage "
+                            + name
+                            + " resolves to "
+                            + own
+                            + " here; the content ref carried names "
+                            + carried.Hash
+                        )
+                    )
+                | _ -> Ok known
 
         let latestVersion (datasetId: string) : int option =
             vintages
@@ -200,13 +245,11 @@ module ReferenceExecutor =
             |> Seq.tryHead
 
         let resolve (v: VintageRef) : Result<ResolvedVintage, Refusal> =
-            match resolveRef v with
-            | None -> Error(NotFound("vintage", v.DatasetId + "@" + string v.Version))
-            | Some known ->
-                Ok
-                    { Ref = known
-                      CreatedAt = config.Instant
-                      IsLatest = latestVersion known.DatasetId = Some known.Version }
+            resolveRef v
+            |> Result.map (fun known ->
+                { Ref = known
+                  CreatedAt = config.Instant
+                  IsLatest = latestVersion known.DatasetId = Some known.Version })
 
         /// Mint the next version of a dataset from an opaque provenance handle. The
         /// handle is hashed, never inspected: what produced the bytes is the executor's
@@ -305,12 +348,8 @@ module ReferenceExecutor =
                                       Reason = UnknownProvider(s.ProviderKind, config.ProviderKinds) }
                             else
                                 match resolveRef s.Vintage with
-                                | None ->
-                                    Choice2Of2
-                                        { Index = index
-                                          Reason =
-                                            NotFound("vintage", s.Vintage.DatasetId + "@" + string s.Vintage.Version) }
-                                | Some pinned ->
+                                | Error reason -> Choice2Of2 { Index = index; Reason = reason }
+                                | Ok pinned ->
                                     let outcome = outcomeOf pinned s
                                     let cost = costOf outcome
 
@@ -338,7 +377,7 @@ module ReferenceExecutor =
                                               Reason = BudgetDenied(quota, spent, "core-seconds") }
                                     | None, _ ->
                                         spent <- spent + cost
-                                        registered[outcome.CompositeKeyHash] <- (batch.BatchId, outcome)
+                                        registered[outcome.CompositeKeyHash] <- (Some batch.BatchId, outcome)
 
                                         Choice1Of2
                                             { Index = index
@@ -363,7 +402,7 @@ module ReferenceExecutor =
                 match Codec.validateQuery query with
                 | Error r -> Error r.Refusal
                 | Ok() ->
-                    let matches (batchId: string, o: FitOutcome) =
+                    let matches (batchId: string option, o: FitOutcome) =
                         (List.isEmpty query.SpecHashes
                          || List.contains o.CompositeKey.SpecHash query.SpecHashes)
                         && (List.isEmpty query.Vintages
@@ -374,9 +413,7 @@ module ReferenceExecutor =
                                    v.DatasetId = o.CompositeKey.Vintage.DatasetId
                                    && v.Version = o.CompositeKey.Vintage.Version))
                         && (List.isEmpty query.Statuses || List.contains o.Status query.Statuses)
-                        && (match query.BatchId with
-                            | None -> true
-                            | Some b -> b = batchId)
+                        && (query.BatchId.IsNone || query.BatchId = batchId)
 
                     registered
                     |> Seq.map (fun kv -> kv.Key, kv.Value)
@@ -410,7 +447,7 @@ module ReferenceExecutor =
                             )
                         | Some _ ->
                             match resolveRef request.Input with
-                            | None ->
+                            | Error(NotFound _) ->
                                 Error(
                                     ScoreRefused(
                                         "input-unavailable",
@@ -420,7 +457,8 @@ module ReferenceExecutor =
                                         + string request.Input.Version
                                     )
                                 )
-                            | Some pinned ->
+                            | Error refusal -> Error refusal
+                            | Ok pinned ->
                                 Ok(
                                     deriveVintage
                                         request.OutputDatasetId
@@ -464,3 +502,6 @@ module ReferenceExecutor =
                     Error(InvalidSubmission "a re-vintage request names a dataset and an assembly")
                 else
                     Ok(deriveVintage request.DatasetId request.AssemblyRef) }
+
+    /// Build a reference executor that holds nothing yet.
+    let create (config: ReferenceExecutorConfig) : IModelExecutionBackend = createHolding config []

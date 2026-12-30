@@ -451,6 +451,72 @@ let referenceExecutorTests =
               | Error refusal -> Expect.equal (Refusal.wireClass refusal) "notFound" "refused as not found"
           }
 
+          test "a content ref that is not the executor's own is refused wherever a vintage is carried" {
+              // §5.2 — preferring either side silently would fit, or score, bytes the
+              // caller did not pin. The item is refused on the receipt, and the sound
+              // item beside it is still taken.
+              let port = executor ()
+              let own = panel.ContentRef.Value
+              let carrying c = { panel with ContentRef = Some c }
+
+              let elsewhere =
+                  carrying
+                      { own with
+                          Hash = Digest.sha256 "other bytes" }
+
+              let expectRefused what answer =
+                  match answer with
+                  | Ok _ -> failtestf "%s: a mismatched content ref was accepted" what
+                  | Error refusal -> Expect.equal (Refusal.wireClass refusal) "invalidSubmission" what
+
+              port.ResolveVintage elsewhere |> expectRefused "resolving"
+
+              port.ResolveVintage(carrying { own with Format = "arrow-ipc" })
+              |> expectRefused "resolving another format"
+
+              port.ResolveVintage(
+                  carrying
+                      { own with
+                          RowCount = own.RowCount |> Option.map ((+) 1L) }
+              )
+              |> expectRefused "resolving another row count"
+
+              Expect.isOk (port.ResolveVintage panel) "the executor's own content ref resolves"
+
+              Expect.isOk
+                  (port.ResolveVintage(carrying { own with RowCount = None }))
+                  "a row count its holder does not know contradicts nothing"
+
+              let s = wireSubmission "{\"family\":\"linear\"}" []
+
+              match
+                  port.SubmitFits
+                      { BatchId = "batch-pinned"
+                        Submissions = [ { s with Vintage = elsewhere }; { s with Vintage = panel } ] }
+              with
+              | Error refusal -> failtestf "the batch was refused whole: %s" (Refusal.describe refusal)
+              | Ok receipt ->
+                  Expect.equal (receipt.Accepted |> List.map (fun a -> a.Index)) [ 1 ] "the sound item was taken"
+
+                  Expect.equal
+                      (receipt.Rejected |> List.map (fun r -> r.Index, Refusal.wireClass r.Reason))
+                      [ 0, "invalidSubmission" ]
+                      "and the mismatched one refused on the receipt"
+
+              match
+                  port.QueryArtifacts
+                      { ArtifactKeyHashes = []
+                        Page = Page.first 1 }
+              with
+              | Ok { Artifacts = [ a ] } ->
+                  port.Score
+                      { ArtifactKeyHash = a.ArtifactKeyHash
+                        Input = elsewhere
+                        OutputDatasetId = "predictions" }
+                  |> expectRefused "scoring"
+              | other -> failtestf "expected the one artifact, got %A" other
+          }
+
           test "scoring lands predictions as a new vintage, and refuses to overwrite its own input" {
               let port = executor ()
               let payload = minted "{\"family\":\"linear\",\"terms\":[\"price\"]}"

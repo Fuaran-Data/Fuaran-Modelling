@@ -22,6 +22,29 @@ let private certifyingProfile = ExecutorProfile
 let private results () =
     Conformance.run certifyingProfile (SpecCorpus.manifestText ()) (SpecCorpus.manifest ()) SpecCorpus.load
 
+let private stateful () =
+    match Conformance.statefulVectors (SpecCorpus.manifestText ()) with
+    | Ok vectors -> vectors
+    | Error detail -> failtestf "the stateful vectors do not read: %s" detail
+
+/// The two stateful vectors run against an executor that behaves as `behave` makes it,
+/// over a reference executor holding the stated outcomes and vintages.
+let private runStatefulAs (behave: IModelExecutionBackend -> IModelExecutionBackend) =
+    stateful ()
+    |> List.collect (Conformance.runStateful (Conformance.referenceIn >> behave) SpecCorpus.load)
+
+/// `inner`, answering the two operations the stateful vectors ask of it as given.
+let private answering resolve query (inner: IModelExecutionBackend) =
+    { new IModelExecutionBackend with
+        member _.ProviderId = inner.ProviderId
+        member _.ProviderVersion = inner.ProviderVersion
+        member _.SubmitFits batch = inner.SubmitFits batch
+        member _.GetOutcomes q = query inner q
+        member _.ResolveVintage v = resolve inner v
+        member _.Score request = inner.Score request
+        member _.QueryArtifacts q = inner.QueryArtifacts q
+        member _.RequestRevintage request = inner.RequestRevintage request }
+
 let private expectFailure (code: string) (results: CheckResult list) =
     let failed = Conformance.failedCodes results
 
@@ -224,7 +247,7 @@ let corpusTests =
 
           test "the submission and query classes §5.3 and §5.5 name are each refused under their own class" {
               // data#51 (D55) — §7.9 tabulated neither, so a reader could refuse either under
-              // another name and pass. The cursor class stays out: no document provokes it.
+              // another name and pass.
               let classes =
                   [ RejectClass.submissionGateDuplicate, "fit-submission/reject-gate-duplicate"
                     RejectClass.queryStatusUnknown, "registry-query/reject-status-unknown" ]
@@ -238,10 +261,33 @@ let corpusTests =
                   match Codec.read (SpecCorpus.load v) with
                   | Ok _ -> failtestf "%s was read; it must be refused" id
                   | Error refusal -> Expect.equal refusal.RejectClass expected id
+          }
 
-              Expect.isFalse
-                  (vectors |> List.exists (fun v -> v.Reject = Some RejectClass.queryCursorInvalid))
-                  "query-cursor-invalid has no vector: a cursor is refused against the executor's state"
+          test "the refusals decided against executor state are certified against the reference executor" {
+              // D64 — no document provokes either class, so neither had a vector (D55). Each
+              // is asserted to have been refused for its state AND to have left the control
+              // answered: an executor that refused everything would pass the first alone.
+              let vectors = stateful ()
+
+              Expect.equal
+                  (vectors |> List.map (fun s -> s.Vector.Reject, s.Refusal) |> List.sort)
+                  (List.sort
+                      [ Some RejectClass.vintageContentRefMismatch, "invalidSubmission"
+                        Some RejectClass.queryCursorInvalid, "invalidQuery" ])
+                  "one vector for each class, under the refusal §7.9 gives it"
+
+              let ran = results ()
+
+              for s in vectors do
+                  Expect.isOk (Codec.read (SpecCorpus.load s.Vector)) (s.Vector.Id + ": the reader accepts the request")
+
+                  for code in [ ExecutionCodes.stateRefusalDrift; ExecutionCodes.stateControlUnanswered ] do
+                      Expect.equal
+                          (ran
+                           |> List.filter (fun r -> r.Vector = s.Vector.Id && r.Code = code)
+                           |> List.map (fun r -> r.Passed))
+                          [ true ]
+                          (s.Vector.Id + ": " + code + " was checked, once, and held")
           }
 
           test
@@ -490,6 +536,85 @@ let goRedTests =
 
               let results = Conformance.run certifyingProfile (SpecCorpus.manifestText ()) m load
               expectFailure ExecutionCodes.roundTripBytes results
+          }
+
+          test "an executor that prefers its own vintage, or restarts on a bad cursor, is caught" {
+              // The two failures the vectors exist for (§5.2, §5.5). Both answer, and
+              // neither answer says anything went wrong.
+              let silent =
+                  answering (fun inner v -> inner.ResolveVintage { v with ContentRef = None }) (fun inner q ->
+                      match inner.GetOutcomes q with
+                      | Error(InvalidQuery _) ->
+                          inner.GetOutcomes
+                              { q with
+                                  Page = { q.Page with Cursor = None } }
+                      | answer -> answer)
+
+              let failed = runStatefulAs silent |> List.filter (fun r -> not r.Passed)
+
+              Expect.equal
+                  (failed |> List.map (fun r -> r.Vector, r.Code) |> List.sort)
+                  (stateful ()
+                   |> List.map (fun s -> s.Vector.Id, ExecutionCodes.stateIgnored)
+                   |> List.sort)
+                  "each vector fails, and only because the request was answered"
+          }
+
+          test "an executor that refuses every request, or refuses under another class, is caught" {
+              // Refusing everything satisfies both vectors on its own; the control is what
+              // tells a refusal decided against the state from one that is not.
+              let refuseAll =
+                  answering (fun _ _ -> Error(InvalidSubmission "no")) (fun _ _ -> Error(InvalidQuery "no"))
+
+              Expect.equal
+                  (Conformance.failedCodes (runStatefulAs refuseAll))
+                  [ ExecutionCodes.stateControlUnanswered ]
+                  "the refusals pass and the controls do not"
+
+              let otherwise =
+                  answering
+                      (fun inner v ->
+                          inner.ResolveVintage v
+                          |> Result.mapError (fun _ -> NotFound("vintage", v.DatasetId)))
+                      (fun inner q -> inner.GetOutcomes q |> Result.mapError (fun _ -> NotFound("outcome", "cursor")))
+
+              Expect.equal
+                  (Conformance.failedCodes (runStatefulAs otherwise))
+                  [ ExecutionCodes.stateRefusalDrift ]
+                  "a refusal under another class is not the refusal the vector names"
+
+              Expect.isEmpty (Conformance.failedCodes (runStatefulAs id)) "and the reference executor passes as it is"
+          }
+
+          test "a stateful vector with no usable state is reported, never passed over" {
+              let m = SpecCorpus.manifest ()
+              let stated = "\"state\": [ \"registry-query/page.json\" ]"
+              Expect.stringContains (SpecCorpus.manifestText ()) stated "the probe matches the manifest"
+
+              let withState (state: string) =
+                  Conformance.run
+                      certifyingProfile
+                      ((SpecCorpus.manifestText ()).Replace(stated, "\"state\": " + state))
+                      m
+                      SpecCorpus.load
+
+              for state in
+                  [ "[]"
+                    "[ \"registry-query/no-such-page.json\" ]"
+                    // A document that states nothing of an executor.
+                    "[ \"registry-query/query.json\" ]" ] do
+                  withState state |> expectFailure ExecutionCodes.stateUnusable
+
+              // One outcome issues no cursor, so nothing shows the refusal was the state's.
+              withState "[ \"registry-query/page-last.json\" ]"
+              |> expectFailure ExecutionCodes.stateControlUnanswered
+
+              let cursorVector =
+                  m.Vectors
+                  |> List.find (fun v -> v.Id = "registry-query/stateful-cursor-invalid")
+
+              Conformance.runVector SpecCorpus.load cursorVector
+              |> expectFailure ExecutionCodes.stateUnusable
           }
 
           test "certify reports the failure rather than swallowing it" {

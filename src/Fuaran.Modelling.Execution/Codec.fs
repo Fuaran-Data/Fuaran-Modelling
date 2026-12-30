@@ -28,9 +28,11 @@ namespace Fuaran.Modelling.Execution
 
 /// The stable identifiers for documents an implementation must refuse (§7.9).
 ///
-/// The class is normative; the wording of a refusal is not. Each but the last maps
-/// to a §5.7 refusal a conformant executor emits; the last is a submitter's pre-emit
-/// obligation, where the document is never emitted and so no refusal ever crosses.
+/// The class is normative; the wording of a refusal is not. Each maps to a §5.7 refusal
+/// a conformant executor emits, except the last two, which are pre-emit obligations: the
+/// document is never emitted, so no refusal ever crosses. `vintageContentRefMismatch`
+/// and `queryCursorInvalid` are never a reader's to report: no document provokes either, and
+/// an executor decides each against what it holds (§9.1.1).
 [<RequireQualifiedAccess>]
 module RejectClass =
 
@@ -38,6 +40,7 @@ module RejectClass =
     let envelopeKindUnknown = "envelope-kind-unknown"
     let envelopeMalformed = "envelope-malformed"
     let vintageFormatInvalid = "vintage-format-invalid"
+    let vintageContentRefMismatch = "vintage-content-ref-mismatch"
     let submissionBatchEmpty = "submission-batch-empty"
     let submissionGateDirectionUnknown = "submission-gate-direction-unknown"
     let submissionGateDuplicate = "submission-gate-duplicate"

@@ -4,7 +4,7 @@
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <WarnOn>3390;$(WarnOn)</WarnOn>
     <!-- One version for all four packages; full per-version history lives in VERSIONING.md. -->
-    <Version>0.9.1</Version>
+    <Version>0.10.0</Version>
     <!-- Every package this repository depends on restores from nuget.org (nuget.config), so a pin
          must name a tagged, published version. -->
     <FuaranRestorePath>public</FuaranRestorePath>

@@ -223,11 +223,14 @@ let corpusTests =
                     RejectClass.snapshotDistributionEmpty
                     RejectClass.snapshotQuantityDuplicate
                     RejectClass.snapshotValueKindUnknown
+                    RejectClass.snapshotRoutineInvalid
                     RejectClass.scorecardCompositeKeyMismatch
                     RejectClass.scorecardCriterionDuplicate
                     RejectClass.scorecardUnevaluatedMargin
                     RejectClass.scorecardVocabularyUnknown
-                    RejectClass.scorecardUnitInvalid ]
+                    RejectClass.scorecardUnitInvalid
+                    RejectClass.scorecardRoutineInvalid
+                    RejectClass.scorecardRoutineDuplicate ]
 
               let rejects =
                   (SpecCorpus.manifest ()).Vectors
@@ -235,9 +238,9 @@ let corpusTests =
                       v.Kind = "reject" && (v.Family = "output-snapshot" || v.Family = "scorecard"))
 
               Expect.equal
-                  (rejects |> List.choose (fun v -> v.Reject) |> List.sort)
+                  (rejects |> List.choose (fun v -> v.Reject) |> List.distinct |> List.sort)
                   (List.sort classes)
-                  "one reject vector per §7.9 output class"
+                  "every §7.9 output class has a reject vector, and every reject vector one of these"
 
               for v in rejects do
                   match Codec.read (SpecCorpus.load v) with
@@ -407,6 +410,49 @@ let corpusTests =
                       [ "intercept-band" ]
                       "the row that read nothing names nothing"
               | other -> failtestf "unexpected reads: %A" other
+          }
+
+          test "a citation of the wrong shape is refused under its family's routine class, and an empty one is nothing" {
+              // §7.9 (D65) — the shape faults the corpus does not enumerate one by one. Each edit
+              // is made to a sound vector's bytes, and each must land: an edit that found nothing
+              // to change would leave a document that reads.
+              let m = SpecCorpus.manifest ()
+
+              let text id =
+                  SpecCorpus.load (m.Vectors |> List.find (fun v -> v.Id = id))
+
+              let edited (id: string) (find: string) (replacement: string) =
+                  let source = text id
+                  Expect.stringContains source find (id + " holds what the edit replaces")
+                  Codec.read (source.Replace(find, replacement))
+
+              let curve =
+                  "{\"name\":\"response-curve\",\"version\":\"1.3\",\"definitionHash\":\"sha256:7e1cafe72369d1065f98d22c5ae4bc90208f416155b43bfde5b6d6179bee5238\"}"
+
+              for shape in
+                  [ "\"response-curve@1.3\""
+                    "[" + curve + "]"
+                    curve.Replace("\"1.3\"", "1.3")
+                    "{}" ] do
+                  match edited "output-snapshot/snapshot-routine" curve shape with
+                  | Error refusal -> Expect.equal refusal.RejectClass RejectClass.snapshotRoutineInvalid shape
+                  | Ok _ -> failtestf "a quantity whose routine is %s was read" shape
+
+              for shape in [ curve; "[\"response-curve\"]"; "[" + curve.Replace("\"1.3\"", "\"\"") + "]" ] do
+                  match edited "scorecard/scorecard-routine" ("[" + curve + "]") shape with
+                  | Error refusal -> Expect.equal refusal.RejectClass RejectClass.scorecardRoutineInvalid shape
+                  | Ok _ -> failtestf "a row whose routines are %s was read" shape
+
+              // §3.1 rule 5 — a late member that arrives carrying nothing is read as omitted,
+              // and written so.
+              for nothing in [ "null"; "[]" ] do
+                  match edited "scorecard/scorecard-routine" ("[" + curve + "]") nothing with
+                  | Ok document ->
+                      Expect.equal
+                          (Codec.render document)
+                          ((text "scorecard/scorecard-routine").Replace(",\"routines\":[" + curve + "]", ""))
+                          (nothing + " re-encodes as an omission")
+                  | Error refusal -> failtestf "%s was refused: %A" nothing refusal
           } ]
 
 [<Tests>]
@@ -861,6 +907,143 @@ let bridgeVectorTests =
                       (vectorText "scorecard/scorecard-quantity")
                       "byte for byte, each row naming what it read"
               | other -> failtestf "expected a scorecard, got %A" other
+          }
+
+          test
+              "a record whose quantities and rows cite routines projects to both routine vectors, and reads back the same" {
+              // D65 end to end. The card is one `Criteria.evaluateUnder` reached under a register
+              // that validated both versions of the decomposition and not the response curve, so
+              // the citations are the manager's own; the bytes are the specification's.
+              let key = outcomeKey ()
+
+              let routine id version label : Fuaran.Modelling.RoutineRef =
+                  { Id = id
+                    Version = version
+                    DefinitionHash = Digest.sha256 label }
+
+              let decomposition version =
+                  routine "additive-decomposition" version ("an example additive decomposition, version " + version)
+
+              let curve = routine "response-curve" "1.3" "an example response curve, version 1.3"
+
+              let snapshot: Fuaran.Modelling.OutputSnapshot =
+                  { Quantities =
+                      [ { quantity "share" "promotion" (Some "1") (Fuaran.Modelling.Scalar 0.25) with
+                            Routine = Some(decomposition "1") }
+                        { quantity "saturation" "promotion" (Some "c[GBP]") (Fuaran.Modelling.Interval(120.0, 180.5)) with
+                            Routine = Some curve }
+                        { quantity "share" "price" (Some "1") (Fuaran.Modelling.Scalar 0.75) with
+                            Routine = Some(decomposition "2") }
+                        quantity "intercept" "" (Some "kg") (Fuaran.Modelling.Scalar 12.5) ] }
+
+              let criterion id name scope unit expectation force source strength : Fuaran.Modelling.Criterion =
+                  { Id = id
+                    Quantity = name
+                    Scope = scope
+                    Unit = managerUnit unit
+                    Expectation = expectation
+                    Force = force
+                    Source = Fuaran.Modelling.SourceRef source
+                    Strength = strength
+                    Routine = None }
+
+              let set =
+                  [ criterion
+                        "share-price-band"
+                        "share"
+                        "price"
+                        "1"
+                        (Fuaran.Modelling.Band(0.5, 1.25))
+                        Fuaran.Modelling.Hard
+                        "experiment:2026-q2"
+                        Fuaran.Modelling.Typical
+                    criterion
+                        "share-ordering"
+                        "share"
+                        ""
+                        "1"
+                        (Fuaran.Modelling.Ordering [ "price"; "promotion" ])
+                        (Fuaran.Modelling.Soft 0.5)
+                        "modeller"
+                        Fuaran.Modelling.Weak
+                    criterion
+                        "saturation-promotion-band"
+                        "saturation"
+                        "promotion"
+                        "c[GBP]"
+                        (Fuaran.Modelling.Band(100.0, 200.0))
+                        Fuaran.Modelling.Hard
+                        "norm:saturation"
+                        Fuaran.Modelling.Firm
+                    criterion
+                        "intercept-band"
+                        "intercept"
+                        ""
+                        "kg"
+                        (Fuaran.Modelling.Band(10.0, 20.0))
+                        Fuaran.Modelling.Hard
+                        "norm:intercept"
+                        Fuaran.Modelling.Firm ]
+
+              let standing (r: Fuaran.Modelling.RoutineRef) =
+                  if r = curve then
+                      Some Fuaran.Modelling.RoutineRegistered
+                  else
+                      Some Fuaran.Modelling.RoutineValidated
+
+              let card =
+                  Fuaran.Modelling.Criteria.evaluateUnder standing Fuaran.Modelling.Criteria.noBaselines set snapshot
+
+              let recordAt recordedAt : Fuaran.Modelling.OutputRecord =
+                  { Key = Bridge.toManagerKey key
+                    Snapshot = snapshot
+                    // The vector's set identity is an opaque label (§5.9), not this set's hash.
+                    Scorecard =
+                      Some
+                          { card with
+                              CriteriaHash = "97932203695c7207b7d6b1848dc81bfc6178342fe6aeabaeac1d326947728a09" }
+                    RecordedAt = recordedAt
+                    Rescored = None }
+
+              let bytesOf wrap projected =
+                  match projected with
+                  | Ok document -> Codec.render (wrap document)
+                  | Error refusal -> failtestf "refused: %A" refusal
+
+              let snapshotBytes =
+                  Bridge.toWireOutputSnapshot key (recordAt "2026-10-13T08:07:06+00:00")
+                  |> bytesOf OutputSnapshotDoc
+
+              let cardBytes =
+                  Bridge.toWireScorecard key (recordAt "2026-10-13T08:07:07+00:00")
+                  |> bytesOf (Option.get >> ScorecardDoc)
+
+              Expect.equal snapshotBytes (vectorText "output-snapshot/snapshot-routine") "the snapshot, byte for byte"
+              Expect.equal cardBytes (vectorText "scorecard/scorecard-routine") "the scorecard, byte for byte"
+
+              // The reference the record holds is the reference the bytes yield.
+              let held (r: Fuaran.Modelling.RoutineRef) = r.Id, r.Version, r.DefinitionHash
+              let read (r: RoutineRef) = r.Name, r.Version, r.DefinitionHash
+
+              match Codec.read snapshotBytes, Codec.read cardBytes with
+              | Ok(OutputSnapshotDoc s), Ok(ScorecardDoc c) ->
+                  Expect.equal
+                      (s.Quantities
+                       |> List.map (fun q -> q.Name, Option.defaultValue "" q.Scope, Option.map read q.Routine)
+                       |> List.sort)
+                      (snapshot.Quantities
+                       |> List.map (fun q -> q.Name, q.Scope, Option.map held q.Routine)
+                       |> List.sort)
+                      "each quantity cites the routine its record cites, or none"
+
+                  Expect.equal
+                      (c.Rows |> List.map (fun r -> r.CriterionId, r.Routines |> List.map read))
+                      (card.Rows
+                       |> List.map (fun r ->
+                           r.CriterionId, r.Routines |> List.map (fun cited -> held cited.Routine) |> List.sort)
+                       |> List.sort)
+                      "and each row every routine it was judged through"
+              | other -> failtestf "unexpected reads: %A" other
           }
 
           test "the manager's own key would address another fit, which is why the projection is handed the wire's" {

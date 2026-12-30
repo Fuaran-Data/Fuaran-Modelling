@@ -62,11 +62,14 @@ module RejectClass =
     let snapshotDistributionEmpty = "snapshot-distribution-empty"
     let snapshotQuantityDuplicate = "snapshot-quantity-duplicate"
     let snapshotValueKindUnknown = "snapshot-value-kind-unknown"
+    let snapshotRoutineInvalid = "snapshot-routine-invalid"
     let scorecardCompositeKeyMismatch = "scorecard-composite-key-mismatch"
     let scorecardCriterionDuplicate = "scorecard-criterion-duplicate"
     let scorecardUnevaluatedMargin = "scorecard-unevaluated-margin"
     let scorecardVocabularyUnknown = "scorecard-vocabulary-unknown"
     let scorecardUnitInvalid = "scorecard-unit-invalid"
+    let scorecardRoutineInvalid = "scorecard-routine-invalid"
+    let scorecardRoutineDuplicate = "scorecard-routine-duplicate"
 
     /// The one class a submitter rather than an executor must catch (§2, §4.5).
     let submissionSpecHashNonCanonical = "submission-spec-hash-non-canonical"
@@ -389,12 +392,20 @@ module Codec =
     let private lateText (name: string) (value: string option) : (string * Doc) list =
         late name (value |> Option.filter (fun s -> s <> "") |> Option.map DStr)
 
+    /// The routine behind a value (§5.8): no member of it is optional.
+    let encodeRoutineRef (r: RoutineRef) : Doc =
+        DRec
+            [ "name", DStr r.Name
+              "version", DStr r.Version
+              "definitionHash", DStr r.DefinitionHash ]
+
     let encodeQuantity (q: Quantity) : Doc =
         DRec(
             [ "name", DStr q.Name ]
             @ lateText "scope" q.Scope
             @ lateText "unit" q.Unit
             @ [ "value", encodeQuantityValue q.Value ]
+            @ late "routine" (q.Routine |> Option.map encodeRoutineRef)
         )
 
     /// §5.8 — by name, then by scope, an omitted scope sorting before every other.
@@ -438,6 +449,20 @@ module Codec =
     let encodeQuantityRef (q: QuantityRef) : Doc =
         DRec([ "name", DStr q.Name ] @ lateText "scope" q.Scope @ lateText "unit" q.Unit)
 
+    /// §5.9 — by name, then by version, and omitted where the row cites none.
+    let private encodeRoutines (routines: RoutineRef list) : Doc option =
+        match routines with
+        | [] -> None
+        | _ ->
+            routines
+            |> List.sortWith (fun a b ->
+                match ordinal a.Name b.Name with
+                | 0 -> ordinal a.Version b.Version
+                | c -> c)
+            |> List.map encodeRoutineRef
+            |> DList
+            |> Some
+
     let encodeScoreRow (r: ScoreRow) : Doc =
         DRec(
             [ "criterionId", DStr r.CriterionId
@@ -448,6 +473,7 @@ module Codec =
             @ late "value" (r.Value |> Option.map encodeQuantityValue)
             @ late "margin" (r.Margin |> Option.map DReal)
             @ late "quantity" (r.Quantity |> Option.map encodeQuantityRef)
+            @ late "routines" (encodeRoutines r.Routines)
         )
 
     let encodeScorecard (c: Scorecard) : Doc =
@@ -952,18 +978,34 @@ module Codec =
             | other -> return! Error("unknown quantity value kind '" + other + "' (§7.10)")
         }
 
+    /// Whole or refused (§5.8). The one reading of a citation: `validateRoutinesRaw` uses it to
+    /// name the class, and the shape decoders use it to build the value.
+    let private decodeRoutineRef (v: JsonValue) : Result<RoutineRef, string> =
+        res {
+            let! name = field "name" asString v
+            let! version = field "version" asString v
+            let! definitionHash = field "definitionHash" asString v
+
+            return
+                { Name = name
+                  Version = version
+                  DefinitionHash = definitionHash }
+        }
+
     let private decodeQuantity (v: JsonValue) : Result<Quantity, string> =
         res {
             let! name = field "name" asNonEmpty v
             let! scope = lateField "scope" asNonEmpty v
             let! unit = lateField "unit" asString v
             let! value = field "value" decodeQuantityValue v
+            let! routine = lateField "routine" decodeRoutineRef v
 
             return
                 { Name = name
                   Scope = scope
                   Unit = unit
-                  Value = value }
+                  Value = value
+                  Routine = routine }
         }
 
     let private decodeOutputSnapshot (v: JsonValue) : Result<OutputSnapshot, string> =
@@ -1029,6 +1071,7 @@ module Codec =
             let! value = lateField "value" decodeQuantityValue v
             let! margin = lateField "margin" asReal v
             let! quantity = lateField "quantity" decodeQuantityRef v
+            let! routines = lateField "routines" (asList decodeRoutineRef) v
 
             return
                 { CriterionId = criterionId
@@ -1038,7 +1081,8 @@ module Codec =
                   Verdict = verdict
                   Value = value
                   Margin = margin
-                  Quantity = quantity }
+                  Quantity = quantity
+                  Routines = routines |> Option.defaultValue [] }
         }
 
     let private decodeScorecard (v: JsonValue) : Result<Scorecard, string> =
@@ -1310,6 +1354,23 @@ module Codec =
         else
             Ok()
 
+    /// Why a citation is not a `routineRef` (§5.8), or `None` where it is one.
+    let private routineFault (r: RoutineRef) : string option =
+        if r.Name = "" then
+            Some "a cited routine has no name"
+        elif r.Version = "" then
+            Some("routine '" + r.Name + "' is cited without a version")
+        elif not (Registry.isContentAddress r.DefinitionHash) then
+            Some(
+                "routine '"
+                + r.Name
+                + "' is cited by '"
+                + r.DefinitionHash
+                + "', which is not a content address (§4.1)"
+            )
+        else
+            None
+
     let validateOutputSnapshot (s: OutputSnapshot) : Result<unit, ReadRefusal> =
         let detailOf (q: Quantity) =
             "quantity '"
@@ -1338,7 +1399,10 @@ module Codec =
                     )
                 | None, ValueDistribution buckets when Map.isEmpty buckets ->
                     Some(RejectClass.snapshotDistributionEmpty, detailOf q + ": a distribution with no buckets")
-                | _ -> None)
+                | _ ->
+                    q.Routine
+                    |> Option.bind routineFault
+                    |> Option.map (fun fault -> RejectClass.snapshotRoutineInvalid, detailOf q + ": " + fault))
 
         let duplicate =
             s.Quantities
@@ -1382,6 +1446,22 @@ module Codec =
                     | Ok() -> None
                     | Error e -> Some("criterion '" + r.CriterionId + "' names its quantity's unit as " + e)))
 
+        // §5.9 — every citation is whole, and a row cites one definition of a name and version.
+        let routineBroken =
+            c.Rows
+            |> List.tryPick (fun r ->
+                let cites = "criterion '" + r.CriterionId + "': "
+
+                match r.Routines |> List.tryPick routineFault with
+                | Some fault -> Some(RejectClass.scorecardRoutineInvalid, cites + fault)
+                | None ->
+                    r.Routines
+                    |> List.countBy (fun x -> x.Name, x.Version)
+                    |> List.tryFind (fun (_, n) -> n > 1)
+                    |> Option.map (fun ((name, version), _) ->
+                        RejectClass.scorecardRoutineDuplicate,
+                        cites + "routine '" + name + "' version '" + version + "' is cited twice"))
+
         match checkAddress RejectClass.scorecardCompositeKeyMismatch c.CompositeKeyHash c.CompositeKey with
         | Error e -> Error e
         | Ok() ->
@@ -1393,7 +1473,16 @@ module Codec =
                 let detail = "criterion '" + r.CriterionId + "' is unevaluated and carries a margin"
                 refuse RejectClass.scorecardUnevaluatedMargin (InvalidSubmission detail) detail
             | None, None, Some detail -> refuse RejectClass.scorecardUnitInvalid (InvalidSubmission detail) detail
-            | None, None, None -> validateVintage c.CompositeKey.Vintage
+            | None, None, None ->
+                match routineBroken with
+                | Some(rejectClass, detail) -> refuse rejectClass (InvalidSubmission detail) detail
+                | None -> validateVintage c.CompositeKey.Vintage
+
+    /// The items of a raw body's list member, for the checks made before a document is
+    /// decoded. None where the member is missing or is no list: that is a shape failure,
+    /// which the decoder reports in its own words.
+    let private rawItems (memberName: string) (body: JsonValue) : JsonValue list =
+        field memberName (asList Ok) body |> Result.defaultValue []
 
     /// The two CLOSED vocabularies inside a submission, checked against the raw
     /// document before it is decoded into the mirror.
@@ -1416,13 +1505,8 @@ module Codec =
                 | Ok _ -> Ok()
                 | Error detail -> refuse RejectClass.submissionGateDirectionUnknown (InvalidSubmission detail) detail
 
-        let gates =
-            match field "gates" (asList (fun g -> Ok g)) submission with
-            | Error _ -> []
-            | Ok items -> items
-
         let firstBadGate =
-            gates
+            rawItems "gates" submission
             |> List.tryPick (fun g ->
                 match direction g with
                 | Error e -> Some e
@@ -1445,11 +1529,6 @@ module Codec =
     /// a quantity value of an unknown kind is `snapshot-value-kind-unknown` wherever it
     /// appears, a scorecard row's value included.
     let private validateOutputVocabularies (body: JsonValue) : Result<unit, ReadRefusal> =
-        let items name =
-            match field name (asList Ok) body with
-            | Error _ -> []
-            | Ok values -> values
-
         // A missing or mistyped member is a shape failure, which the decoder reports in
         // its own words; this check is about the VALUE.
         let unknownIn (path: JsonValue -> Result<string, string>) (known: string list) (v: JsonValue) =
@@ -1471,14 +1550,14 @@ module Codec =
         let outOf (registered: string) (what: string) (text: string) =
             "unknown " + what + " '" + text + "' (§7.10 registers " + registered + ")"
 
-        match (items "quantities" @ items "rows") |> List.tryPick valueKind with
+        match (rawItems "quantities" body @ rawItems "rows" body) |> List.tryPick valueKind with
         | Some text ->
             let detail =
                 outOf (String.concat " | " QuantityValue.kinds) "quantity value kind" text
 
             refuse RejectClass.snapshotValueKindUnknown (InvalidSubmission detail) detail
         | None ->
-            match items "rows" |> List.tryPick vocabularyOf with
+            match rawItems "rows" body |> List.tryPick vocabularyOf with
             | Some(what, text) ->
                 let registered =
                     match what with
@@ -1489,6 +1568,26 @@ module Codec =
                 let detail = outOf (String.concat " | " registered) what text
                 refuse RejectClass.scorecardVocabularyUnknown (InvalidSubmission detail) detail
             | None -> Ok()
+
+    /// The shape of every citation in an output document, checked against the raw body before
+    /// it is decoded, because §7.9 names a class for a `routine` that is not a `routineRef`
+    /// and a decoder's own shape error is `envelope-malformed`. What a well-shaped citation
+    /// says is `validateOutputSnapshot`'s and `validateScorecard`'s to check.
+    let private validateRoutinesRaw (body: JsonValue) : Result<unit, ReadRefusal> =
+        let firstMisshapen owner (memberName: string) (decode: JsonValue -> Result<'T, string>) =
+            rawItems owner body
+            |> List.tryPick (fun item ->
+                match lateField memberName decode item with
+                | Ok _ -> None
+                | Error detail -> Some detail)
+
+        match
+            firstMisshapen "quantities" "routine" decodeRoutineRef,
+            firstMisshapen "rows" "routines" (asList decodeRoutineRef)
+        with
+        | Some detail, _ -> refuse RejectClass.snapshotRoutineInvalid (InvalidSubmission detail) detail
+        | None, Some detail -> refuse RejectClass.scorecardRoutineInvalid (InvalidSubmission detail) detail
+        | None, None -> Ok()
 
     // ---- reading -------------------------------------------------------------
 
@@ -1586,10 +1685,12 @@ module Codec =
                             |> Result.bind (fun () -> body bodyValue decodeRefusal RefusalDoc validateRefusal)
                         | "outputSnapshot" ->
                             validateOutputVocabularies bodyValue
+                            |> Result.bind (fun () -> validateRoutinesRaw bodyValue)
                             |> Result.bind (fun () ->
                                 body bodyValue decodeOutputSnapshot OutputSnapshotDoc validateOutputSnapshot)
                         | "scorecard" ->
                             validateOutputVocabularies bodyValue
+                            |> Result.bind (fun () -> validateRoutinesRaw bodyValue)
                             |> Result.bind (fun () -> body bodyValue decodeScorecard ScorecardDoc validateScorecard)
                         | unknown ->
                             // §5.1.1 — never guessed at from the body's shape.

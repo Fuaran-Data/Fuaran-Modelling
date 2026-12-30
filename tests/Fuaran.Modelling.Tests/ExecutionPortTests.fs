@@ -1348,4 +1348,48 @@ let outputProjectionTests =
                   pinnedKey
                   (withRows [ row "band" (Fuaran.Modelling.Unevaluated "no baseline") (Some 0.1) ])
               |> uncarriable RejectClass.scorecardUnevaluatedMargin
+          }
+
+          test "a routine the wire cannot cite is refused, never carried without its citation" {
+              // The record checks only that a definition hash is stated (D53); the wire's is a
+              // content address (D65).
+              let cited: Fuaran.Modelling.RoutineRef =
+                  { Id = "additive-decomposition"
+                    Version = "1"
+                    DefinitionHash = Digest.sha256 "a definition" }
+
+              let bare =
+                  { cited with
+                      DefinitionHash = cited.DefinitionHash.Substring 7 }
+
+              let share (r: Fuaran.Modelling.RoutineRef) =
+                  withQuantities
+                      [ { quantity "share" "price" (Some "1") (Fuaran.Modelling.Scalar 0.75) with
+                            Routine = Some r } ]
+
+              let through routines =
+                  withRows
+                      [ { row "share-band" Fuaran.Modelling.Pass (Some 0.25) with
+                            Routines =
+                                routines
+                                |> List.map (fun r ->
+                                    { Routine = r
+                                      Status = Fuaran.Modelling.RoutineValidated }) } ]
+
+              Expect.isOk (Bridge.toWireOutputSnapshot pinnedKey (share cited)) "the control: an address crosses"
+              Expect.isOk (Bridge.toWireScorecard pinnedKey (through [ cited ])) "and crosses on a row"
+
+              Bridge.toWireOutputSnapshot pinnedKey (share bare)
+              |> uncarriable RejectClass.snapshotRoutineInvalid
+
+              Bridge.toWireScorecard pinnedKey (through [ bare ])
+              |> uncarriable RejectClass.scorecardRoutineInvalid
+
+              Bridge.toWireScorecard
+                  pinnedKey
+                  (through
+                      [ cited
+                        { cited with
+                            DefinitionHash = Digest.sha256 "another definition" } ])
+              |> uncarriable RejectClass.scorecardRoutineDuplicate
           } ]

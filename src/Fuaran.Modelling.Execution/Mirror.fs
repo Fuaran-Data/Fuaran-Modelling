@@ -598,14 +598,25 @@ module QuantityValue =
     /// §7.10 — the registered kinds, in registry order.
     let kinds = [ "scalar"; "interval"; "distribution"; "categorical" ]
 
+/// A citation of the routine that computed a value (§5.8), in the one shape a quantity and
+/// a score row share. `DefinitionHash` is the routine's identity, a content address that is
+/// OPAQUE here: the definition does not cross. A citation is never evidence that the routine
+/// was validated, and carries no status to read as such.
+type RoutineRef =
+    { Name: string
+      Version: string
+      DefinitionHash: string }
+
 /// One named value (§5.8). `Scope` is the part of the model it is about, `None` for
-/// the whole model; `Unit` is canonical unit text (§3.5), `None` where it states none.
-/// Both are late members, omitted from the wire when absent.
+/// the whole model; `Unit` is canonical unit text (§3.5), `None` where it states none;
+/// `Routine` is the routine that computed it, `None` where the emitter cites none.
+/// All three are late members, omitted from the wire when absent.
 type Quantity =
     { Name: string
       Scope: string option
       Unit: string option
-      Value: QuantityValue }
+      Value: QuantityValue
+      Routine: RoutineRef option }
 
 /// What a fitted model says, under the fit's own composite key (§5.8).
 ///
@@ -696,7 +707,8 @@ type QuantityRef =
 /// `Source` is OPAQUE — carried, never resolved. `Value` and `Margin` are late members
 /// and are in the quantity's unit; an `unevaluated` row carries no margin. `Quantity`, a
 /// late member, names the quantity the row read; a row without it is joined to a snapshot
-/// only through its criteria set, never by guessing.
+/// only through its criteria set, never by guessing. `Routines`, a late member omitted when
+/// empty, cites every routine behind what the row read, sorted by name, then version.
 type ScoreRow =
     { CriterionId: string
       Force: Force
@@ -705,7 +717,8 @@ type ScoreRow =
       Verdict: Verdict
       Value: QuantityValue option
       Margin: float option
-      Quantity: QuantityRef option }
+      Quantity: QuantityRef option
+      Routines: RoutineRef list }
 
 /// What a criteria set concluded about one fit's snapshot (§5.9).
 ///

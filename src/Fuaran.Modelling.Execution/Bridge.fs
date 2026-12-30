@@ -120,7 +120,8 @@ type OutputProjectionRefusal =
     | OutputNonFinite of where: string
     /// The projected document breaks a rule of its family, under the §7.9 class a reader
     /// would refuse it with: an inverted interval, an empty distribution, a quantity twice in
-    /// one scope, a criterion with two rows, a margin on an unevaluated row.
+    /// one scope, a criterion with two rows, a margin on an unevaluated row, or a routine whose
+    /// definition hash is not a content address, which the record does not check.
     | OutputUncarriable of ReadRefusal
 
 /// Mapping between the manager's records and the mirrored wire objects.
@@ -299,11 +300,18 @@ module Bridge =
     /// The record's empty scope is the whole model, which the wire says by omission.
     let private toWireScope (scope: string) : string option = if scope = "" then None else Some scope
 
+    /// The record's routine id is the name the wire cites it by.
+    let private toWireRoutine (r: Fuaran.Modelling.RoutineRef) : RoutineRef =
+        { Name = r.Id
+          Version = r.Version
+          DefinitionHash = r.DefinitionHash }
+
     let private toWireQuantity (q: Fuaran.Modelling.Quantity) : Quantity =
         { Name = q.Name
           Scope = toWireScope q.Scope
           Unit = q.Unit |> Option.map Unit.render
-          Value = toWireQuantityValue q.Value }
+          Value = toWireQuantityValue q.Value
+          Routine = q.Routine |> Option.map toWireRoutine }
 
     let private toWireScoreRow (r: Fuaran.Modelling.ScoreRow) : ScoreRow =
         { CriterionId = r.CriterionId
@@ -334,7 +342,13 @@ module Bridge =
                 ({ Name = q.Name
                    Scope = toWireScope q.Scope
                    Unit = q.Unit |> Option.map Unit.render }
-                : QuantityRef)) }
+                : QuantityRef))
+          // Every routine the row was judged through (D65), in the wire's order. The status the
+          // record holds beside each is a reading of its register, and does not cross.
+          Routines =
+            r.Routines
+            |> List.map (fun cited -> toWireRoutine cited.Routine)
+            |> List.sortBy (fun cited -> cited.Name, cited.Version) }
 
     /// Every real a value carries, each named by where it stands.
     let private realsOf (owner: string) (v: QuantityValue) : (string * float) list =

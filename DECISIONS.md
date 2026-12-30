@@ -1767,6 +1767,7 @@ criterion naming a routine and the routine ops sit beside the existing pins, whi
 outside this repository do not yet carry the citation and are recorded as follow-ups rather than built
 against an invented shape: the model-execution specification's output-snapshot family has no routine
 reference member, and the bridge's projection onto it (D49) carries a quantity's value and not its routine.
+(Both are closed by D65.)
 
 ## D54 — The recreate check names every missing piece, re-mints through the dialect, and records a format migration; the readable view is a projection that judges nothing
 
@@ -1908,7 +1909,8 @@ routine reference and a status, and the wire has a shape for neither, so it need
 closed status vocabulary of its own (§7.10, with its reject class); and what a row cites is the routine
 behind the quantity it read, which the snapshot's own quantity would carry first, in the output-snapshot
 family. That is one later change across both families, not a second member on the row. The bridge keeps
-dropping both until it is made.
+dropping both until it is made. (D65 makes it, and leaves the status behind rather than giving it a
+vocabulary.)
 
 In the types the change is breaking: `ScoreRow` gains a field in both the manager and the execution
 package, and each gains a `QuantityRef` record. The contract pack's two pins on a scored card move to
@@ -2170,3 +2172,48 @@ one, for members only one kind of vector has.
 **Stability.** Additive in the types and tighter in one behaviour, the reference executor's refusal above.
 `0.9.1` is tagged, so `<Version>` moves to the `0.10.0` draft. The manifest pin moves once, for two added
 entries; no existing vector, byte or hash moves. The seam tag stays at `1.6`.
+
+## D65 — A routine reference crosses the wire and its status does not, and a row cites a list
+
+D53 put a routine reference on each recorded quantity and a list of citations on each scorecard row. The
+bridge dropped both, because the wire had no member for either, so a party holding only the wire could see
+that a decomposition's share failed a band and not which decomposition had computed it. The specification
+now has the member (its §5.8 and §5.9), and the mirror, the codec and the bridge carry it (Phase 127).
+
+**One shape, used twice.** `RoutineRef` is a name, a version and the content address of the definition, and
+no member of it is optional. A quantity carries at most one, as `Routine`. The record's `Id` is the wire's
+`name`; nothing else is renamed.
+
+**A row carries a list, as the record does.** One reference would have been the tidier member and would
+have been wrong: a criterion that orders two scopes, or measures drift from a baseline, is judged through
+every routine behind the values it read, and `Criteria.routinesRead` already names them all. The wire
+sorts them by name, then version, and omits the member when there are none.
+
+**The status does not cross.** The record holds a status beside each of a row's citations, and D56 supposed
+the wire would need a vocabulary for it. It does not. A status is what one party's register said on the
+day, it changes without the row changing, and a reader with no register could only mistake it for a
+standing fact. What it did to the verdict is already visible: a row whose routine did not act is
+`unevaluated`, with a reason. So the specification says that a citation is never evidence of validation,
+and a reader that needs the validation record asks the party that holds it.
+
+**One name and version, one definition, within a row.** Two entries that share both are refused
+(`scorecard-routine-duplicate`), whatever their hashes, because a row that gives one version two
+definitions has not said what it read. Across a snapshot's quantities there is no such rule: each quantity
+cites its own, and `definitionHash` is the identity.
+
+**What the wire cannot carry is refused, not dropped.** The record checks only that a definition hash is
+stated (D53), and the wire's must be a content address. A record holding a bare digest therefore projects
+to `OutputUncarriable` under the reader's own class. Leaving the citation off would have produced a
+document that reads as citing no routine, which is a different statement. No statement the decision record
+already holds is newly refused by the manager; the refusal is at the projection.
+
+**A malformed citation has its family's class.** §7.9 names a class for a `routine` that is not a
+`routineRef`, so its shape is checked on the raw body before the decoder runs, which would otherwise answer
+`envelope-malformed`.
+
+**Stability.** Breaking in the types: `Quantity` and `ScoreRow` in `Fuaran.Modelling.Execution` each gain a
+field. Additive on the wire: both members are late, so every document that cites nothing keeps its bytes.
+A record that does cite a routine now projects to a document that says so, which is the point of the
+change. It rides the untagged `0.10.0` draft. The manifest pin moves once, for seven added entries, and no
+existing vector, byte or hash moves. The manager's record and the seam are untouched, and the seam tag
+stays at `1.6`.

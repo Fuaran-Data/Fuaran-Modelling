@@ -377,6 +377,19 @@ content ref that is not its own resolution, where it used to prefer its own sile
 it one now gets `invalidSubmission`. `Conformance.pinnedManifestDigest` moves in the same commit, for two
 added vectors; no existing vector, byte or hash moves, and the seam tag stays at 1.6.
 
+The same draft then carries the routine reference across the execution wire
+([D65](DECISIONS.md#d65--a-routine-reference-crosses-the-wire-and-its-status-does-not-and-a-row-cites-a-list)),
+and in the types that change is breaking. In `Fuaran.Modelling.Execution`, `Quantity` gains `Routine` and
+`ScoreRow` gains `Routines`, so a full-literal construction of either stops compiling until it states one:
+`None` and `[]` are what every document before it meant. `RoutineRef` is a new type, `Codec` gains
+`encodeRoutineRef`, and `RejectClass` gains three classes. On the wire it is additive: both members are
+omitted when they carry nothing, so a document that cites no routine keeps its bytes. Two behaviours follow
+in the bridge. A record that cites a routine now projects to a document that cites it, and one whose cited
+definition hash is not a content address is refused where the citation used to be dropped. `0.10.0` is not
+tagged and no public consumer pins it, so the change rides the draft and does not advance it, exactly as
+D46 rode 0.8.0. `Conformance.pinnedManifestDigest` moves again, for seven added vectors; no existing
+vector, byte or hash moves, and the seam tag stays at 1.6.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

@@ -403,7 +403,7 @@ let corpusTests =
           }
 
           test "the refusals decided against executor state are certified against the reference executor" {
-              // D64, D67, D68, D69 — no document provokes any of these classes. Each
+              // D64, D67, D68, D69, D73 — no document provokes any of these classes. Each
               // is asserted to have been refused for its state AND to have left the control
               // answered: an executor that refused everything would pass the first alone.
               let vectors = stateful ()
@@ -419,10 +419,11 @@ let corpusTests =
                         Some RejectClass.submissionBudgetSpent, "budgetDenied"
                         Some RejectClass.queryCursorInvalid, "invalidQuery"
                         Some RejectClass.queryCursorInvalid, "invalidQuery"
+                        Some RejectClass.queryCursorInvalid, "invalidQuery"
                         Some RejectClass.scoreArtifactNotFound, "notFound"
                         Some RejectClass.scoreInputUnavailable, "scoreRefused"
                         Some RejectClass.scoreSurfaceUnavailable, "substrateUnavailable" ])
-                  "a vector for each class, two for a cursor and for a content ref, under the refusal §7.9 gives it"
+                  "a vector for each class, three for a cursor and two for a content ref, under the refusal §7.9 gives it"
 
               let ran = results ()
 
@@ -841,6 +842,54 @@ let goRedTests =
                    |> List.map (fun r -> r.Vector, r.Code))
                   [ "registry-query/stateful-cursor-constructed", ExecutionCodes.stateIgnored ]
                   "the constructed cursor was answered, and nothing else is wrong with it"
+          }
+
+          test "an executor that ties a cursor to too little or to too much is caught" {
+              // D73 — the two readings of §5.5 it rules out, each over an executor that keeps
+              // its own record of what it issued.
+              let failing (tie: RegistryQuery -> obj) =
+                  let tying (inner: Answers) =
+                      // What the cursor was issued under, and the query that still pages it.
+                      let issued = System.Collections.Generic.Dictionary<obj * string, RegistryQuery>()
+
+                      { inner with
+                          Query =
+                              fun q ->
+                                  let asked =
+                                      match q.Page.Cursor with
+                                      | None -> Ok q
+                                      | Some cursor ->
+                                          match issued.TryGetValue((tie q, cursor)) with
+                                          | true, own -> Ok { own with Page = q.Page }
+                                          | false, _ -> Error(InvalidQuery "not a cursor of this query")
+
+                                  asked
+                                  |> Result.bind inner.Query
+                                  |> Result.map (fun page ->
+                                      page.NextCursor |> Option.iter (fun next -> issued[(tie q, next)] <- q)
+                                      page) }
+
+                  runStatefulAs (answering tying)
+                  |> List.filter (fun r -> not r.Passed)
+                  |> List.map (fun r -> r.Vector, r.Code)
+                  |> List.sort
+
+              let filters (q: RegistryQuery) = { q with Page = Page.first 1 }
+
+              Expect.isEmpty (failing (filters >> box)) "tied to its query, limit aside, it conforms"
+
+              Expect.equal
+                  (failing (fun _ -> box ()))
+                  [ "registry-query/stateful-cursor-other-query", ExecutionCodes.stateIgnored ]
+                  "tied to nothing, it answers another query, and one vector alone says so"
+
+              Expect.equal
+                  (failing (fun q -> box (filters q, q.Page.Limit)))
+                  (stateful ()
+                   |> List.filter (fun s -> s.Vector.Reject = Some RejectClass.queryCursorInvalid)
+                   |> List.map (fun s -> s.Vector.Id, ExecutionCodes.stateControlUnanswered)
+                   |> List.sort)
+                  "tied to its limit as well, it refuses every control"
           }
 
           test "an executor that reads a row count another way is caught, by one vector alone" {

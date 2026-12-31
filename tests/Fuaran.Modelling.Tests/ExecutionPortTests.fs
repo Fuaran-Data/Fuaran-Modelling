@@ -412,14 +412,22 @@ let referenceExecutorTests =
               | Error refusal -> Expect.equal (Refusal.wireClass refusal) "invalidQuery" "refused as an invalid query"
           }
 
-          test "a cursor built over a registered key is refused until the executor issues it" {
+          test "a cursor this executor would write is refused until the executor issues it" {
               // D68 — the text is exactly what this executor would write, so what refuses it
               // is that it was never handed out, and nothing about how it reads.
-              let port = executor ()
+              let filled () =
+                  let port = executor ()
 
-              for i in 1..3 do
-                  Port.submitOne port "batch-built" (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
-                  |> ignore
+                  for i in 1..3 do
+                      Port.submitOne
+                          port
+                          "batch-built"
+                          (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
+                      |> ignore
+
+                  port
+
+              let port = filled ()
 
               let query page =
                   { SpecHashes = []
@@ -436,12 +444,11 @@ let referenceExecutorTests =
                   | Ok page -> keys page
                   | Error refusal -> failtestf "the query was refused: %s" (Refusal.describe refusal)
 
+              // Another executor holding the same outcomes writes it.
               let built =
-                  System.Convert
-                      .ToBase64String(System.Text.Encoding.UTF8.GetBytes(List.head all))
-                      .TrimEnd('=')
-                      .Replace('+', '-')
-                      .Replace('/', '_')
+                  match (filled ()).GetOutcomes(query (Page.first 1)) with
+                  | Ok { NextCursor = Some cursor } -> cursor
+                  | other -> failtestf "expected a page with more to read, got %A" other
 
               let from cursor = { Cursor = Some cursor; Limit = 10 }
 
@@ -470,6 +477,108 @@ let referenceExecutorTests =
                   | Ok rest -> Expect.equal (keys rest) (List.tail all) "and pages from where it left off"
 
               refused "another executor" ((executor ()).GetOutcomes(query (from built)) |> Result.map ignore)
+          }
+
+          test "an issued cursor pages the query it was issued for, at any limit, and no other" {
+              // D73 — what moves is never the answer: every query here matches the position the
+              // cursor names, so an executor that went by the position alone would page them all.
+              let port = executor ()
+
+              for i in 1..3 do
+                  Port.submitOne port "batch-tied" (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
+                  |> ignore
+
+              let hashes, vintages =
+                  match
+                      port.GetOutcomes
+                          { SpecHashes = []
+                            Vintages = []
+                            Statuses = []
+                            BatchId = None
+                            Page = Page.first 10 }
+                  with
+                  | Ok page ->
+                      page.Outcomes |> List.map (fun o -> o.CompositeKey.SpecHash),
+                      page.Outcomes |> List.map (fun o -> o.CompositeKey.Vintage) |> List.distinct
+                  | Error refusal -> failtestf "the query was refused: %s" (Refusal.describe refusal)
+
+              let own =
+                  { SpecHashes = hashes
+                    Vintages = vintages
+                    Statuses = [ "failed"; "registered" ]
+                    BatchId = Some "batch-tied"
+                    Page = Page.first 1 }
+
+              let issued =
+                  match port.GetOutcomes own with
+                  | Ok { NextCursor = Some cursor } -> cursor
+                  | other -> failtestf "expected a page with more to read, got %A" other
+
+              let from limit (query: RegistryQuery) =
+                  port.GetOutcomes
+                      { query with
+                          Page = { Cursor = Some issued; Limit = limit } }
+
+              for name, same in
+                  [ "itself", own
+                    "itself, authored in another order",
+                    { own with
+                        SpecHashes = List.rev own.SpecHashes
+                        Statuses = List.rev own.Statuses } ] do
+                  for limit in [ 1; 2; Page.maxLimit ] do
+                      match from limit same with
+                      | Ok page -> Expect.equal page.Outcomes.Length (min limit 2) (name + " pages on")
+                      | Error refusal -> failtestf "%s at %d: %s" name limit (Refusal.describe refusal)
+
+              for name, other in
+                  [ "specHashes", { own with SpecHashes = [] }
+                    "vintages", { own with Vintages = [] }
+                    "a vintage's contentRef",
+                    { own with
+                        Vintages = own.Vintages |> List.map (fun v -> { v with ContentRef = None }) }
+                    "statuses", { own with Statuses = [] }
+                    "batchId", { own with BatchId = None } ] do
+                  Expect.isOk (port.GetOutcomes other) (name + ": the other query is sound")
+
+                  match from 10 other with
+                  | Ok _ -> failtestf "a cursor paged a query that differs from its own in %s" name
+                  | Error refusal -> Expect.equal (Refusal.wireClass refusal) "invalidQuery" name
+          }
+
+          test "an artifact cursor is tied to its query too, and is never an outcome cursor" {
+              // D73 — `ArtifactQuery` is this port's own, so the specification does not ask this.
+              let port = executor ()
+
+              for i in 1..3 do
+                  Port.submitOne port "batch-tied" (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
+                  |> ignore
+
+              let artifacts hashes page =
+                  port.QueryArtifacts
+                      { ArtifactKeyHashes = hashes
+                        Page = page }
+
+              let hashes, issued =
+                  match artifacts [] (Page.first 10), artifacts [] (Page.first 1) with
+                  | Ok all, Ok { NextCursor = Some cursor } ->
+                      all.Artifacts |> List.map (fun a -> a.ArtifactKeyHash), cursor
+                  | other -> failtestf "expected three artifacts and a cursor, got %A" other
+
+              let from limit = { Cursor = Some issued; Limit = limit }
+
+              for limit in [ 1; 10 ] do
+                  Expect.isOk (artifacts [] (from limit)) "its own query pages on, at any limit"
+
+              Expect.isError (artifacts hashes (from 10)) "every artifact by name is another query than any artifact"
+
+              Expect.isError
+                  (port.GetOutcomes
+                      { SpecHashes = []
+                        Vintages = []
+                        Statuses = []
+                        BatchId = None
+                        Page = from 10 })
+                  "and a query for outcomes is another query again"
           }
 
           test "an out-of-range page limit is refused" {

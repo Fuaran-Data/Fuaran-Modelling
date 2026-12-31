@@ -130,6 +130,8 @@ type ExecutorState =
         /// Pages the executor has returned: the outcomes it has registered, and the
         /// cursors it has issued.
         Pages: OutcomePage list
+        /// Queries it issued a cursor for: each carries the cursor, as one of `Pages` does.
+        Queries: RegistryQuery list
         /// Outcomes it has registered whose provider reports each diagnostic in the unit the
         /// outcome gives it, or in none.
         Outcomes: FitOutcome list
@@ -201,7 +203,7 @@ module Conformance =
     /// vectors, and re-pin in the same commit. A pin advanced by itself is a snapshot
     /// that has stopped being one.
     let pinnedManifestDigest =
-        "25380fa21b69be8e907056b3bc4c924828fc51c9442d7696489660738d25fc9f"
+        "8cef40f6e9ed1a118e8e14a4f324dc1cfb1e1d7f7e76e0fe8113a052e32cab0f"
 
     /// The families this snapshot implements. A manifest naming one that is not here
     /// is a specification that grew a shape the mirror does not model.
@@ -586,6 +588,7 @@ module Conformance =
          Ok
              { Resolutions = []
                Pages = []
+               Queries = []
                Outcomes = []
                Refusals = [] })
         ||> List.foldBack (fun v acc ->
@@ -597,6 +600,10 @@ module Conformance =
                         { read with
                             Resolutions = r :: read.Resolutions }
                 | Ok(OutcomePageDoc p) -> Ok { read with Pages = p :: read.Pages }
+                | Ok(RegistryQueryDoc q) when q.Page.Cursor.IsSome ->
+                    Ok
+                        { read with
+                            Queries = q :: read.Queries }
                 | Ok(FitOutcomeDoc o) ->
                     Ok
                         { read with
@@ -638,6 +645,40 @@ module Conformance =
                     + Refusal.describe refusal
                 )
         | other -> Error(ExecutionCodes.stateUnusable, "no operation answers a " + Document.kindOf other)
+
+    /// The page a cursor is asked for with: the smallest, so that two outcomes issue one.
+    let private issuing = Page.first 1
+
+    /// A cursor the executor issues now for a query, over the stated outcomes. Its text is
+    /// the executor's own, so it is asked for and never taken from a document (§9.1.1).
+    let private issueFor (backend: IModelExecutionBackend) (query: RegistryQuery) : Result<string, string> =
+        match backend.GetOutcomes { query with Page = issuing } with
+        | Ok { NextCursor = Some issued } -> Ok issued
+        | Ok { NextCursor = None } -> Error "the executor issued no cursor over the stated outcomes"
+        | Error refusal -> Error("the first page was refused: " + Refusal.describe refusal)
+
+    /// The query a state says the request's cursor was issued for, where it says.
+    let private issuedFor (state: ExecutorState) (query: RegistryQuery) : RegistryQuery option =
+        state.Queries |> List.tryFind (fun q -> q.Page.Cursor = query.Page.Cursor)
+
+    /// The request as this executor can be asked it: a cursor the state says was issued is
+    /// one the executor does issue, for the query the state says (§9.1.1).
+    let private requestOf
+        (backend: IModelExecutionBackend)
+        (state: ExecutorState)
+        (request: Document)
+        : Result<Document, string> =
+        match request with
+        | RegistryQueryDoc query ->
+            match issuedFor state query with
+            | None -> Ok request
+            | Some own ->
+                issueFor backend own
+                |> Result.map (fun issued ->
+                    RegistryQueryDoc
+                        { query with
+                            Page = { query.Page with Cursor = Some issued } })
+        | _ -> Ok request
 
     /// The pin itself where the state would answer it, or would but for the row count it
     /// states, which is then left unstated (§5.2); otherwise a vintage the state resolves.
@@ -738,16 +779,28 @@ module Conformance =
 
         match request with
         | RegistryQueryDoc query ->
-            // A cursor's text is the executor's own, so the control's is one it issues now.
-            match backend.GetOutcomes { query with Page = Page.first 1 } with
-            | Ok { NextCursor = Some issued } ->
-                RegistryQueryDoc
-                    { query with
-                        Page = { query.Page with Cursor = Some issued } }
-                |> ask backend
-                |> answered "a cursor the executor had just issued"
-            | Ok { NextCursor = None } -> Error "the executor issued no cursor over the stated outcomes"
-            | Error refusal -> Error("the first page was refused: " + Refusal.describe refusal)
+            // §5.5 — a cursor is good for its own query, at the limit it was issued under and
+            // at any other.
+            let own = issuedFor state query |> Option.defaultValue query
+
+            issueFor backend own
+            |> Result.bind (fun issued ->
+                [ issuing.Limit; Page.maxLimit ]
+                |> List.fold
+                    (fun acc limit ->
+                        acc
+                        |> Result.bind (fun _ ->
+                            { own with
+                                Page = { Cursor = Some issued; Limit = limit } }
+                            |> RegistryQueryDoc
+                            |> ask backend
+                            |> answered (
+                                "a cursor the executor had just issued for this query at limit "
+                                + string issuing.Limit
+                                + ", presented at limit "
+                                + string limit
+                            )))
+                    (Ok ""))
         | _ ->
             controlOf state request
             |> Result.bind (fun (control, refusals) ->
@@ -782,7 +835,11 @@ module Conformance =
             | Ok request, Ok state ->
                 let backend = compose state
 
-                match ask backend request with
+                match
+                    requestOf backend state request
+                    |> Result.mapError (fun detail -> ExecutionCodes.stateControlUnanswered, detail)
+                    |> Result.bind (ask backend)
+                with
                 | Error(code, detail) -> [ fail v.Id code detail ]
                 | Ok answer ->
                     let refusal =

@@ -143,45 +143,50 @@ module ReferenceExecutor =
     /// A cursor is OPAQUE to the caller. It is base64 of an address the executor
     /// already holds, encoded rather than handed over raw so that a caller which
     /// parses one — which the interface forbids — finds nothing useful when it does.
-    let private encodeCursor (key: string) : string =
+    /// The query's digest is there so that no two queries are given one text, and a cursor
+    /// belongs to exactly one of them (§5.5); it is never read back.
+    let private encodeCursor (query: string) (key: string) : string =
         System.Convert
-            .ToBase64String(System.Text.Encoding.UTF8.GetBytes key)
+            .ToBase64String(System.Text.Encoding.UTF8.GetBytes(key + "|" + Digest.sha256Hex query))
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_')
 
     /// One page of an addressed, ordered collection.
     ///
-    /// `issued` is every cursor this executor has handed out, with the position it names,
-    /// and it is the only thing a cursor is read by: one a caller built is not in it,
-    /// whatever its text would decode to (§5.5).
+    /// `issued` is every cursor this executor has handed out, with the query it was handed
+    /// out for and the position it names, and it is the only thing a cursor is read by: one
+    /// a caller built is not in it, whatever its text would decode to (§5.5). `query` is the
+    /// text two queries are the same by, so it leaves out the cursor and the limit.
     ///
     /// An exhausted or unrecognised cursor is REFUSED, never silently restarted from
     /// the beginning: a silent restart turns a paging loop into an infinite one, and
     /// the caller has no way to tell that it happened.
     let private paginate
-        (issued: System.Collections.Generic.Dictionary<string, string>)
-        (limit: int)
-        (cursor: string option)
+        (issued: System.Collections.Generic.Dictionary<string, string * string>)
+        (query: string)
+        (page: Page)
         (keyed: (string * 'T) list)
         : Result<'T list * string option, Refusal> =
         let ordered =
             keyed |> List.sortWith (fun (a, _) (b, _) -> System.String.CompareOrdinal(a, b))
 
         let after =
-            match cursor with
+            match page.Cursor with
             | None -> Ok ordered
             | Some c ->
                 match issued.TryGetValue c with
                 | false, _ -> Error(InvalidQuery("cursor is not one this executor issued: '" + c + "'"))
-                | true, key ->
+                | true, (own, _) when own <> query ->
+                    Error(InvalidQuery("cursor was issued for another query: '" + c + "'"))
+                | true, (_, key) ->
                     match ordered |> List.tryFindIndex (fun (k, _) -> k = key) with
                     | None -> Error(InvalidQuery("cursor names a position that no longer exists: '" + c + "'"))
                     | Some i -> Ok(ordered |> List.skip (i + 1))
 
         after
         |> Result.map (fun rest ->
-            let taken = rest |> List.truncate limit
+            let taken = rest |> List.truncate page.Limit
             let remaining = List.length rest - List.length taken
 
             let next =
@@ -189,8 +194,8 @@ module ReferenceExecutor =
                     taken
                     |> List.tryLast
                     |> Option.map (fun (key, _) ->
-                        let cursor = encodeCursor key
-                        issued[cursor] <- key
+                        let cursor = encodeCursor query key
+                        issued[cursor] <- (query, key)
                         cursor)
                 else
                     None
@@ -229,8 +234,8 @@ module ReferenceExecutor =
             | Ok() -> registered[outcome.CompositeKeyHash] <- (None, outcome)
             | Error r -> invalidArg "held" (outcome.CompositeKeyHash + ": " + r.Detail)
 
-        // One entry for each position paged past, so never more than there are outcomes.
-        let issuedCursors = System.Collections.Generic.Dictionary<string, string>()
+        // One entry for each position each query was paged past.
+        let issuedCursors = System.Collections.Generic.Dictionary<string, string * string>()
 
         let vintages = ResizeArray<VintageRef>(config.Vintages)
         let mutable spent = held.Spent
@@ -448,7 +453,11 @@ module ReferenceExecutor =
                     |> Seq.filter (snd >> matches)
                     |> Seq.map (fun (k, (_, o)) -> k, o)
                     |> List.ofSeq
-                    |> paginate issuedCursors query.Page.Limit query.Page.Cursor
+                    |> paginate
+                        issuedCursors
+                        // §5.5 — the canonical text, under one page for every query.
+                        (Codec.render (RegistryQueryDoc { query with Page = Page.first 1 }))
+                        query.Page
                     |> Result.map (fun (outcomes, next) ->
                         { Outcomes = outcomes
                           NextCursor = next })
@@ -521,7 +530,15 @@ module ReferenceExecutor =
                             )
                         | _ -> None)
                     |> List.ofSeq
-                    |> paginate issuedCursors query.Page.Limit query.Page.Cursor
+                    |> paginate
+                        issuedCursors
+                        // No document is this text, so no query for outcomes is this one.
+                        (query.ArtifactKeyHashes
+                         |> List.sort
+                         |> List.map DStr
+                         |> DList
+                         |> Canonical.render)
+                        query.Page
                     |> Result.map (fun (artifacts, next) ->
                         { Artifacts = artifacts
                           NextCursor = next })

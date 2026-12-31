@@ -2306,10 +2306,10 @@ this executor could only draw one from an ambient source, which it does not read
 configuration, which any caller could do too. The interface asks for neither: the cursor stays opaque, and an
 executor may recognise its own however it likes.
 
-**The text is unchanged.** A caller can therefore still write the text of a cursor before it is issued, and
+**The text is unchanged.** (It carries the query as well since D73.) A caller can therefore still write the text of a cursor before it is issued, and
 is refused; once the executor has issued that text it is the executor's cursor, whoever holds it.
 
-**A cursor is not bound to its query.** The specification does not say whether a cursor is good only for the
+**A cursor is not bound to its query.** (Superseded by D73: it is.) The specification does not say whether a cursor is good only for the
 query it was issued for, and it is left open there, since settling it either way could fail an executor that
 conforms today. Here an issued cursor pages as it did before: it names a position in one order that every query
 shares, so another filter or another limit continues from the same place, and a filter that leaves the position
@@ -2475,3 +2475,40 @@ addresses, the Compute dialect declares no routine, and every routine a dialect 
 **Stability.** Additive in the types: one code. A dialect with a malformed hash now fails a pack it passed, and a
 report over a dialect with routines carries one check more. No behaviour outside the pack moves, and no corpus,
 byte or hash does. It rides the untagged `0.10.0` draft, and the seam tag stays at `1.6`.
+
+## D73 — A cursor belongs to the query it was issued for, and the limit is not part of the query
+
+D68 left open whether a cursor is good only for the query it was issued for, because the specification did
+not say. Two conformant executors could therefore answer the same two requests differently, and a caller
+could not tell which it had. The specification now says (its §5.5; Phase 137): a cursor presented with any
+other query is refused as `query-cursor-invalid`, and `page.limit` alone may differ. The reference executor
+paged any query from any cursor it had issued, and now follows the rule. This supersedes what D68 says under
+"A cursor is not bound to its query" and "The text is unchanged"; the rest of D68 stands.
+
+**Two queries are the same when their canonical text is, with the cursor and the limit set aside.** What the
+two would match is not asked: it changes as outcomes are registered, so an executor that compared it would
+accept a cursor on one day and refuse it on the next. The codec already sorts the lists and already carries
+any member a query gains later, so there is no second list of members here to keep.
+
+**The text of a cursor now differs from one query to another.** It was the position alone, so two queries
+paged to the same place were given one text, and a caller that mixed them up was refused or answered
+according to whether the other query had been paged that far. It now carries the query's digest as well, and
+each entry in the record belongs to one query. The digest is never read back: the record is still the only
+thing a cursor is read by (D68). The record grows with the queries paged, no longer only with the outcomes.
+
+**An artifact cursor follows the same rule, and is never an outcome cursor.** `ArtifactQuery` is this port's
+own shape, so the specification asks nothing of it. One rule for both is what a caller would expect, and the
+two share one record.
+
+**A vector's state may list the query a cursor was issued for.** The text in a vector's file is not one the
+executor under test would write, so `Conformance.runStateful` asks the executor for a cursor of the stated
+query and puts that one with the vector's request. With the file's own text, any executor would refuse the
+request for a cursor nobody issued, and would pass without the rule. The control of every cursor vector is
+now asked at the limit the cursor was issued under and at another, so an executor that ties the limit too is
+caught.
+
+**Stability.** `ExecutorState` gains `Queries`, and exists only in the untagged `0.10.0` draft, so against
+`v0.9.1` no type changes. In behaviour the reference executor refuses what it paged: a caller that moved a
+cursor from one query to another gets `invalidQuery`. It rides the draft. The manifest pin moves once, for one
+added vector and for `registry-query/page-units`, whose bytes the specification corrected; no other vector,
+byte or hash moves, and the seam tag stays at `1.6`.

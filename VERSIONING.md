@@ -463,6 +463,17 @@ routine fixture, passed `Conformance.certify` before, and fails it now; a host r
 registration already (D70). `Seam.registerRoutine` behaves as it did. No corpus, byte or hash moves, and the seam
 tag stays at 1.6.
 
+The same draft then ties a cursor to the query it was issued for
+([D73](DECISIONS.md#d73--a-cursor-belongs-to-the-query-it-was-issued-for-and-the-limit-is-not-part-of-the-query)),
+all of it in `Fuaran.Modelling.Execution`. In behaviour one thing tightens: the reference executor paged any query
+from any cursor it had issued, and now refuses one issued for another query as `invalidQuery`, for outcomes and for
+artifacts. Another `limit` is not another query. The text of its cursors changes, which a caller never reads. In the
+types, `ExecutorState` gains `Queries`, a shape this draft introduced, so against `v0.9.1` no type changes. `0.10.0`
+is not tagged and no public consumer pins it, so the change rides the draft. `Conformance.pinnedManifestDigest` moves
+again, for one added vector and one corrected fixture, `registry-query/page-units`; no other vector, byte or hash
+moves, and the seam tag stays at 1.6. A backend that pages any query from a cursor it issued passed
+`Conformance.runStateful` before, and fails it now.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

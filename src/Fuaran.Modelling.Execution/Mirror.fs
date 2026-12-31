@@ -105,11 +105,13 @@ module Registry =
         && s
            |> Seq.forall (fun c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
 
-    /// §4.1 — a content address is `"{algorithm}:{lowercase hex}"`, and `sha256` is the only
-    /// algorithm registered at version 1, so the specification's `contentAddress` is
-    /// `^sha256:[0-9a-f]{64}$`. A bare hex string with no algorithm prefix is NOT one, and the
-    /// distinction is load-bearing: the algorithm is named inside the value so that a future
-    /// digest change is a visible discontinuity rather than a silent one.
+    /// §4.1 — a content address is `sha256:` and 64 lowercase hex digits, the specification's
+    /// `contentAddress` pattern `^sha256:[0-9a-f]{64}$`. A bare hex string with no algorithm
+    /// prefix is NOT one, and the distinction is load-bearing: the algorithm is named inside the
+    /// value so that a future digest change is a visible discontinuity rather than a silent one.
+    ///
+    /// Every member the specification types as a content address is held to this by `Codec.read`
+    /// (D71), or is refused by a recomputation that no other form can equal.
     let isContentAddress (s: string) : bool =
         match s.IndexOf ':' with
         | -1 -> false

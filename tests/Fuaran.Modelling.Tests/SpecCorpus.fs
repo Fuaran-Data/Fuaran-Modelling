@@ -3,6 +3,7 @@
 
 module Fuaran.Modelling.Tests.SpecCorpus
 
+open System.Text.Json.Nodes
 open Fuaran.Modelling.Execution
 
 // ============================================================================
@@ -73,18 +74,91 @@ let manifest () =
     | Ok m -> m
     | Error detail -> failwith ("the corpus manifest does not parse: " + detail)
 
-/// The pattern the specification's schema gives a content address (its `contentAddress`). The
-/// manifest's pin covers the vectors and not the schemas, so this is read, never copied.
-let contentAddressPattern () : string =
+/// The specification's shared schema definitions. The manifest's pin covers the vectors and not
+/// the schemas, so what a schema says is read here, never copied.
+let private definitions () : JsonNode =
     let path =
         System.IO.Path.Combine(corpusRoot (), "..", "schemas", "v1", "common.schema.json")
 
     if not (System.IO.File.Exists path) then
         missing "the common schema" path
     else
-        use schema = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText path)
+        let schema = JsonNode.Parse(System.IO.File.ReadAllText path)
+        schema["$defs"]
 
-        schema.RootElement.GetProperty("$defs").GetProperty("contentAddress").GetProperty("pattern").GetString()
+/// The pattern the specification's schema gives a content address (its `contentAddress`).
+let contentAddressPattern () : string =
+    let address = (definitions ())["contentAddress"]
+    let pattern = address["pattern"]
+    pattern.GetValue<string>()
+
+/// The definition a schema refers to, where it is a reference.
+let private referent (schema: JsonNode) : string option =
+    match schema["$ref"] with
+    | null -> None
+    | reference -> (reference.GetValue<string>()).Split('/') |> Array.last |> Some
+
+/// Every member the specification's schemas type as a content address, alone or as the items of
+/// a list, each as `definition.member`.
+let contentAddressMembers () : Set<string> =
+    let isAddress (schema: JsonNode) =
+        referent schema = Some "contentAddress"
+        || (match schema["items"] with
+            | null -> false
+            | items -> referent items = Some "contentAddress")
+
+    let definitions = definitions ()
+
+    let members =
+        set
+            [ for KeyValue(definition, schema) in definitions.AsObject() do
+                  match schema["properties"] with
+                  | null -> ()
+                  | properties ->
+                      for KeyValue(name, typed) in properties.AsObject() do
+                          if isAddress typed then
+                              definition + "." + name ]
+
+    // A reference in a place this does not look would be a member nobody asks about.
+    let references =
+        definitions.ToJsonString().Split("#/$defs/contentAddress\"").Length - 1
+
+    if references <> members.Count then
+        failwithf "the schema refers to a content address %d times and %d members were found" references members.Count
+
+    members
+
+/// Every content address a document carries, where the specification's schema for its kind puts
+/// one: the member, as `contentAddressMembers` names it, and the value itself.
+let contentAddressesOf (document: JsonNode) : (string * JsonNode) list =
+    let definitions = definitions ()
+
+    let rec visit (place: string) (schema: JsonNode) (value: JsonNode) =
+        match value, referent schema with
+        | null, _ -> []
+        | _, Some "contentAddress" -> [ place, value ]
+        | _, Some definition -> visit definition definitions[definition] value
+        | _, None ->
+            [ match schema["oneOf"] with
+              | null -> ()
+              | branches ->
+                  for branch in branches.AsArray() do
+                      yield! visit place branch value
+
+              match value, schema["properties"], schema["items"] with
+              | :? JsonObject as fields, properties, _ when not (isNull properties) ->
+                  for KeyValue(name, field) in fields do
+                      match properties[name] with
+                      | null -> ()
+                      | typed -> yield! visit (place + "." + name) typed field
+              | :? JsonArray as entries, _, items when not (isNull items) ->
+                  for entry in entries do
+                      yield! visit place items entry
+              | _ -> () ]
+
+    let kind = document["kind"]
+    let kind = kind.GetValue<string>()
+    visit kind definitions[kind] document["body"]
 
 /// One vector's bytes, exactly as committed.
 let load (v: Vector) : string =

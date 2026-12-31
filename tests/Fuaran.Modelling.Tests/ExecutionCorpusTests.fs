@@ -3,6 +3,7 @@
 
 module Fuaran.Modelling.Tests.ExecutionCorpusTests
 
+open System.Text.Json.Nodes
 open Expecto
 open Fuaran.Modelling.Execution
 
@@ -83,6 +84,103 @@ let private expectFailure (code: string) (results: CheckResult list) =
 
     Expect.isNonEmpty failed "the harness must report a failure for a corpus that has one"
     Expect.contains failed code ("expected " + code + "; the run reported: " + String.concat ", " failed)
+
+/// The forms a content address is not written in (§4.1), each made from one that is sound.
+let private malformed: (string -> string) list =
+    [ fun _ -> ""
+      fun address -> address.Substring 7
+      fun address -> address.Substring(0, address.Length - 1)
+      fun address -> address + "0"
+      fun address -> "sha256:" + address.Substring(7).ToUpperInvariant()
+      fun address -> "sha512:" + address.Substring 7 + address.Substring 7 ]
+
+/// A document's text as a tree every place of which holds something: a `contentRef` left `null`
+/// is given one, so that a hash is asked about wherever a vintage rides.
+let private populated (text: string) : JsonNode =
+    let rec fill (node: JsonNode) =
+        match node with
+        | :? JsonObject as fields ->
+            if fields.ContainsKey "contentRef" && isNull fields["contentRef"] then
+                fields["contentRef"] <-
+                    JsonNode.Parse(
+                        "{\"format\":\"parquet\",\"hash\":\""
+                        + Digest.sha256 "the bytes of a vintage"
+                        + "\",\"rowCount\":null}"
+                    )
+
+            for KeyValue(_, child) in List.ofSeq fields do
+                fill child
+        | :? JsonArray as items -> items |> Seq.iter fill
+        | _ -> ()
+
+    let document = JsonNode.Parse text
+    fill document
+    document
+
+/// A tree as the bytes the encoding rules give it: `+` and its like are written as themselves.
+let private bytesOf (node: JsonNode) : string =
+    node.ToJsonString(
+        System.Text.Json.JsonSerializerOptions(
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        )
+    )
+
+/// Each address a document carries, restated over its own composite key: a key whose hash is
+/// malformed still agrees with its address, so nothing but the form can condemn it.
+let rec private restamp (node: JsonNode) =
+    match node with
+    | :? JsonObject as fields ->
+        if fields.ContainsKey "compositeKey" && fields.ContainsKey "compositeKeyHash" then
+            fields["compositeKeyHash"] <- JsonValue.Create(Digest.sha256 (bytesOf fields["compositeKey"]))
+
+        for KeyValue(_, child) in List.ofSeq fields do
+            restamp child
+    | :? JsonArray as items -> items |> Seq.iter restamp
+    | _ -> ()
+
+/// A document's kind, and the member behind each content address it carries, in order.
+let private hashPlaces (text: string) : string * string list =
+    let document = populated text
+    let kind = document["kind"]
+    kind.GetValue<string>(), SpecCorpus.contentAddressesOf document |> List.map fst
+
+/// The document with the content address at `at` rewritten and nothing else wrong with it; with
+/// none rewritten where `at` is not a place it has.
+let private withHashAt (at: int) (form: string -> string) (text: string) : string =
+    let document = populated text
+    let isOwnAddress (place: string) = place.EndsWith ".compositeKeyHash"
+
+    let rewrite () =
+        match SpecCorpus.contentAddressesOf document |> List.tryItem at with
+        | Some(_, hash) -> hash.ReplaceWith(form (hash.GetValue<string>()))
+        | None -> ()
+
+    match SpecCorpus.contentAddressesOf document |> List.tryItem at with
+    | Some(place, _) when isOwnAddress place ->
+        restamp document
+        rewrite ()
+    | _ ->
+        rewrite ()
+        restamp document
+
+    bytesOf document
+
+/// The §7.9 class a malformed hash is refused under, by the member that carries it and, for a
+/// cited routine, the kind of document that cites it.
+let private hashClass (kind: string) (place: string) : string =
+    match place, kind with
+    | "contentRef.hash", _ -> RejectClass.vintageHashInvalid
+    | "compositeKey.specHash", _ -> RejectClass.compositeKeySpecHashInvalid
+    | "artifactRef.contentHash", _ -> RejectClass.outcomeArtifactHashInvalid
+    | "registryQuery.specHashes", _ -> RejectClass.querySpecHashInvalid
+    | "scoreRequest.artifactKeyHash", _ -> RejectClass.scoreArtifactKeyInvalid
+    | "fitSubmission.specHash", _ -> RejectClass.submissionSpecHashAbsent
+    | "routineRef.definitionHash", "scorecard" -> RejectClass.scorecardRoutineInvalid
+    | "routineRef.definitionHash", _ -> RejectClass.snapshotRoutineInvalid
+    | "fitOutcome.compositeKeyHash", _ -> RejectClass.outcomeCompositeKeyMismatch
+    | "outputSnapshot.compositeKeyHash", _ -> RejectClass.snapshotCompositeKeyMismatch
+    | "scorecard.compositeKeyHash", _ -> RejectClass.scorecardCompositeKeyMismatch
+    | _ -> failtestf "no class is given for a malformed %s" place
 
 [<Tests>]
 let corpusTests =
@@ -281,12 +379,17 @@ let corpusTests =
                   | Error refusal -> Expect.equal (Some refusal.RejectClass) v.Reject v.Id
           }
 
-          test "the submission and query classes §5.3 and §5.5 name are each refused under their own class" {
-              // data#51 (D55) — §7.9 tabulated neither, so a reader could refuse either under
-              // another name and pass.
+          test "the classes named for one member of a submission, query, outcome, vintage or score are refused as such" {
+              // data#51 (D55) and data#135 (D71) — §7.9 once tabulated none of these, so a reader
+              // could refuse one under another name, or read it, and pass.
               let classes =
                   [ RejectClass.submissionGateDuplicate, "fit-submission/reject-gate-duplicate"
-                    RejectClass.queryStatusUnknown, "registry-query/reject-status-unknown" ]
+                    RejectClass.queryStatusUnknown, "registry-query/reject-status-unknown"
+                    RejectClass.vintageHashInvalid, "vintage-ref/reject-hash-algorithm"
+                    RejectClass.compositeKeySpecHashInvalid, "fit-outcome/reject-spec-hash-truncated"
+                    RejectClass.outcomeArtifactHashInvalid, "fit-outcome/reject-artifact-hash-uppercase"
+                    RejectClass.querySpecHashInvalid, "registry-query/reject-spec-hash-bare"
+                    RejectClass.scoreArtifactKeyInvalid, "score-request/reject-artifact-key-algorithm-case" ]
 
               let vectors = (SpecCorpus.manifest ()).Vectors
 
@@ -495,6 +598,47 @@ let corpusTests =
                           ((text "scorecard/scorecard-routine").Replace(",\"routines\":[" + curve + "]", ""))
                           (nothing + " re-encodes as an omission")
                   | Error refusal -> failtestf "%s was refused: %A" nothing refusal
+          }
+
+          test "a hash that is not a content address is refused at every place the schemas put one" {
+              // D71 — the places come from the specification's schemas and the documents from its
+              // corpus, so a member added there is asked about here before anybody remembers to.
+              let sound =
+                  (SpecCorpus.manifest ()).Vectors
+                  |> List.filter (fun v -> List.contains v.Kind [ "round-trip"; "hash"; "stateful-reject" ])
+
+              // Two hundred and more documents are read, each differing from one that is accepted in
+              // one hash alone.
+              let asked =
+                  [ for v in sound do
+                        let kind, places = hashPlaces (SpecCorpus.load v)
+
+                        for at, place in List.indexed places do
+                            for form in malformed do
+                                let text = withHashAt at form (SpecCorpus.load v)
+
+                                match Codec.read text with
+                                | Ok _ -> place, Some(sprintf "%s: %s written %A was read" v.Id place form)
+                                | Error refusal when refusal.RejectClass <> hashClass kind place ->
+                                    place, Some(sprintf "%s: %s was refused as '%s'" v.Id place refusal.RejectClass)
+                                | Error _ -> place, None
+
+                        // The control: the same document, prepared the same way, with its own hashes.
+                        match Codec.read (withHashAt -1 id (SpecCorpus.load v)) with
+                        | Ok _ -> ()
+                        | Error refusal -> failtestf "the control for %s was refused: %s" v.Id refusal.Detail ]
+
+              Expect.equal
+                  (asked |> List.map fst |> set)
+                  (SpecCorpus.contentAddressMembers ())
+                  "every member was asked about"
+
+              let wider = asked |> List.choose snd |> List.distinct
+
+              Expect.isEmpty
+                  wider
+                  ("every other form is refused, under its member's class:\n"
+                   + String.concat "\n" wider)
           } ]
 
 [<Tests>]

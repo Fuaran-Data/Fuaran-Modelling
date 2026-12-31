@@ -442,6 +442,18 @@ such a record's ops again is refused, and loads it with `Session.ofJsonl` instea
 public consumer pins it, so the change rides the draft. `Conformance.pinnedManifestDigest` does not move, and the
 seam tag stays at 1.6.
 
+The same draft then refuses a hash that is not a content address in every member the specification types as one
+([D71](DECISIONS.md#d71--every-member-the-schemas-type-as-a-content-address-is-refused-in-any-other-form-under-a-class-of-its-own)),
+and in behaviour that is breaking, all of it in `Fuaran.Modelling.Execution`. `Codec` read any string as a
+`contentRef.hash`, a composite key's `specHash`, an `artifactRef.contentHash`, an entry of a query's `specHashes`
+and a score request's `artifactKeyHash`, and now refuses each unless it is `sha256:` and 64 lowercase hex digits.
+A query and a score request also hold a carried `contentRef` to the rules it has elsewhere, its `format` included.
+`ReferenceExecutor` and `Bridge` ask the codec, so they refuse the same: a score request with a malformed key is
+`invalidSubmission` where it was `notFound`. In the types it is additive: `RejectClass` gains five classes and
+`Codec` gains `validateCompositeKey`. A document that validates against the schemas reads as it did. `0.10.0` is
+not tagged and no public consumer pins it, so the change rides the draft. `Conformance.pinnedManifestDigest` moves
+again, for eight added vectors; no existing vector, byte or hash moves, and the seam tag stays at 1.6.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

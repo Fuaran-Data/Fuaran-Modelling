@@ -2399,3 +2399,48 @@ to the manager, and the schema's changed pattern fails the test until it is.
 `Codec.validateSubmission` refuse what they accepted. Additive in the types: `Routines.isContentAddress` and
 `Contract.routineAddressLaw`. No byte, hash or wire form moves, and a byte pin holds an old registration to
 the bytes it had. It rides the untagged `0.10.0` draft, and the seam tag stays at `1.6`.
+
+## D71 — Every member the schemas type as a content address is refused in any other form, under a class of its own
+
+The specification types ten members as a content address: `sha256:` and 64 lowercase hex digits. The codec
+asked that form of two of them, a submission's `specHash` and a cited `definitionHash` (D70). Three more are
+the `compositeKeyHash` of an outcome, a snapshot and a scorecard, which are recomputed, and no other form can
+equal a recomputation. The other five were read whatever they held, and so was every hash inside a vintage
+that a query or a score request carries, because neither document's rules looked inside the vintage. The codec
+now refuses any other form in all ten, wherever the member rides (Phase 135).
+
+**The form is a fault of the document, and is asked about before the value is used.** Addresses are compared
+as text. A malformed one therefore matches nothing, and each place that used one gave a sound-looking wrong
+answer: a query over it returned an empty page, a score request naming it was answered `notFound`, and an
+outcome was registered under a key that named no specification.
+
+**There is one new class for each member, and the five that were already refused keep theirs.** The two forms
+already checked are refused under classes of their own member, so one shared class would have been a second
+convention beside the first. `vintage-hash-invalid`, `composite-key-spec-hash-invalid`,
+`outcome-artifact-hash-invalid`, `query-spec-hash-invalid` and `score-artifact-key-invalid` are new. A
+malformed `compositeKeyHash` stays a mismatch, because that is what a recomputation finds.
+
+**A composite key is checked in itself, and its hash cannot stand in for that.** A hash recomputed over a key
+whose `specHash` is malformed agrees with the hash the document states. `Codec.validateCompositeKey` asks the
+key's own members, and the key on its own, an outcome, a snapshot and a scorecard all go through it.
+
+**A vintage is held to its own rules in a query and in a score request too.** A query is not narrowed by a
+`contentRef` it carries, which says how the ref is matched and not that it may be malformed. The check that
+reads the hash also reads the `format`, so a format that breaks the identifier rule is now refused in those
+two places as it was in every other.
+
+**The new checks come after the old ones in each record**, so a record that was refused before is refused
+under the class it had. In a list, a batch or a page, the first record at fault is still the one reported, and
+that may now be an earlier one.
+
+**The specification moved in its prose and not in its schemas.** §4.1 described the string more widely than
+the schemas did, and is narrowed to them. A test here reads the ten members from the schemas and rewrites
+each hash of every sound corpus document in six other forms, so a member added there is asked about before
+anybody remembers to.
+
+**Stability.** Breaking in behaviour: `Codec.read`, `Codec.validateVintage`, `Codec.validateOutcome`,
+`Codec.validateQuery`, `Codec.validateScoreRequest`, `Codec.validateOutputSnapshot` and
+`Codec.validateScorecard` refuse what they accepted, and so do the reference executor and the bridge, which
+ask them. Additive in the types: five classes in `RejectClass` and `Codec.validateCompositeKey`. It rides the
+untagged `0.10.0` draft. The manifest pin moves once, for eight added reject vectors; no existing vector,
+byte or hash moves, and the seam tag stays at `1.6`.

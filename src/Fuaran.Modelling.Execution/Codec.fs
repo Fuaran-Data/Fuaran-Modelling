@@ -39,11 +39,14 @@ module RejectClass =
     let envelopeKindUnknown = "envelope-kind-unknown"
     let envelopeMalformed = "envelope-malformed"
     let vintageFormatInvalid = "vintage-format-invalid"
+    let vintageHashInvalid = "vintage-hash-invalid"
     let submissionBatchEmpty = "submission-batch-empty"
     let submissionGateDirectionUnknown = "submission-gate-direction-unknown"
     let submissionGateDuplicate = "submission-gate-duplicate"
     let submissionSubmitterClassUnknown = "submission-submitter-class-unknown"
     let submissionSpecHashAbsent = "submission-spec-hash-absent"
+    let compositeKeySpecHashInvalid = "composite-key-spec-hash-invalid"
+    let outcomeArtifactHashInvalid = "outcome-artifact-hash-invalid"
     let outcomeCompositeKeyMismatch = "outcome-composite-key-mismatch"
     let outcomeDiagnosticUnitInvalid = "outcome-diagnostic-unit-invalid"
     let outcomeDiagnosticUnitOrphan = "outcome-diagnostic-unit-orphan"
@@ -52,7 +55,9 @@ module RejectClass =
     let submissionGateUnitInvalid = "submission-gate-unit-invalid"
     let queryLimitOutOfRange = "query-limit-out-of-range"
     let queryStatusUnknown = "query-status-unknown"
+    let querySpecHashInvalid = "query-spec-hash-invalid"
     let scoreOutputCollidesWithInput = "score-output-collides-with-input"
+    let scoreArtifactKeyInvalid = "score-artifact-key-invalid"
 
     let snapshotCompositeKeyMismatch = "snapshot-composite-key-mismatch"
     let snapshotUnitInvalid = "snapshot-unit-invalid"
@@ -1124,6 +1129,19 @@ module Codec =
     let private malformed (detail: string) : Result<'T, ReadRefusal> =
         refuse RejectClass.envelopeMalformed (InvalidSubmission detail) detail
 
+    /// §4.1 — what is wrong with a member that must carry a content address, or `None` where it
+    /// carries one. Which class that is refused under is the member's own (§7.9).
+    let private addressFault (memberName: string) (hash: string) : string option =
+        if Registry.isContentAddress hash then
+            None
+        else
+            Some(memberName + " '" + hash + "' is not a content address (§4.1)")
+
+    let private checkAddressForm (rejectClass: string) (memberName: string) (hash: string) : Result<unit, ReadRefusal> =
+        match addressFault memberName hash with
+        | Some detail -> refuse rejectClass (InvalidSubmission detail) detail
+        | None -> Ok()
+
     // These are public because they are not a decoder's private business: an executor
     // holding a value that arrived some other way — built in process, replayed from a
     // store — owes it exactly the same checks, and a second, drifting copy of them is
@@ -1136,18 +1154,22 @@ module Codec =
                 RejectClass.vintageFormatInvalid
                 (InvalidSubmission("format identifier '" + c.Format + "' violates the §7.2 lexical rule"))
                 ("an identifier that can never be registered: '" + c.Format + "'")
-        | _ -> Ok()
+        | Some c -> checkAddressForm RejectClass.vintageHashInvalid "contentRef.hash" c.Hash
+        | None -> Ok()
+
+    /// A composite key's own members (§4.3). Its address cannot stand in for this: a hash over a
+    /// malformed key is still that key's hash.
+    let validateCompositeKey (k: CompositeKey) : Result<unit, ReadRefusal> =
+        validateVintage k.Vintage
+        |> Result.bind (fun () ->
+            checkAddressForm RejectClass.compositeKeySpecHashInvalid "compositeKey.specHash" k.SpecHash)
 
     let validateSubmission (s: FitSubmission) : Result<unit, ReadRefusal> =
-        if not (Registry.isContentAddress s.SpecHash) then
-            refuse
-                RejectClass.submissionSpecHashAbsent
-                (InvalidSubmission "specHash is empty or is not a content address")
-                // The executor cannot mint one — the payload is opaque to it — so a
-                // submission with no hash is a fit that can never be joined to the
-                // decision that asked for it.
-                ("specHash '" + s.SpecHash + "' is not a content address (§4.1)")
-        else
+        // The executor cannot mint a hash — the payload is opaque to it — so a submission
+        // with none is a fit that can never be joined to the decision that asked for it.
+        match checkAddressForm RejectClass.submissionSpecHashAbsent "specHash" s.SpecHash with
+        | Error refusal -> Error refusal
+        | Ok() ->
             let duplicates =
                 s.Gates
                 |> List.countBy (fun g -> g.Name)
@@ -1307,6 +1329,17 @@ module Codec =
 
                 refuse RejectClass.outcomeGateUnitMismatch (InvalidSubmission detail) detail
             | None, None, None ->
+                let hashes () =
+                    validateCompositeKey o.CompositeKey
+                    |> Result.bind (fun () ->
+                        match o.ArtifactRef with
+                        | Some a ->
+                            checkAddressForm
+                                RejectClass.outcomeArtifactHashInvalid
+                                "artifactRef.contentHash"
+                                a.ContentHash
+                        | None -> Ok())
+
                 // §5.4 — a refused outcome carries the provider's refusal, and only a
                 // refused outcome carries one.
                 match o.Status = "refused", o.Refusal with
@@ -1316,9 +1349,7 @@ module Codec =
                 | false, Some _ ->
                     let detail = "a '" + o.Status + "' outcome must not carry a refusal"
                     refuse RejectClass.outcomeRefusalMismatch (InvalidSubmission detail) detail
-                | true, Some(ProviderRefused _ as r) ->
-                    validateRefusal r
-                    |> Result.bind (fun () -> validateVintage o.CompositeKey.Vintage)
+                | true, Some(ProviderRefused _ as r) -> validateRefusal r |> Result.bind hashes
                 | true, Some other ->
                     let detail =
                         "a refused outcome's refusal must have class 'providerRefused', got '"
@@ -1326,7 +1357,7 @@ module Codec =
                         + "'"
 
                     refuse RejectClass.outcomeRefusalMismatch (InvalidSubmission detail) detail
-                | false, None -> validateVintage o.CompositeKey.Vintage
+                | false, None -> hashes ()
 
     let validateQuery (q: RegistryQuery) : Result<unit, ReadRefusal> =
         if q.Page.Limit < Page.minLimit || q.Page.Limit > Page.maxLimit then
@@ -1349,7 +1380,14 @@ module Codec =
                     RejectClass.queryStatusUnknown
                     (InvalidQuery("unknown status '" + unknown + "'"))
                     ("status '" + unknown + "' is not registered (§7.7)")
-            | None -> Ok()
+            | None ->
+                match q.SpecHashes |> List.tryPick (addressFault "specHashes entry") with
+                | Some detail -> refuse RejectClass.querySpecHashInvalid (InvalidQuery detail) detail
+                | None ->
+                    // A query is not narrowed by a `contentRef` it carries (§5.5), and the ref is
+                    // held to its own rules all the same.
+                    (Ok(), q.Vintages)
+                    ||> List.fold (fun acc v -> acc |> Result.bind (fun () -> validateVintage v))
 
     let validateScoreRequest (s: ScoreRequest) : Result<unit, ReadRefusal> =
         if s.OutputDatasetId = s.Input.DatasetId then
@@ -1361,7 +1399,8 @@ module Codec =
                 // later versions silently depend on a model.
                 ("both name '" + s.Input.DatasetId + "'")
         else
-            Ok()
+            checkAddressForm RejectClass.scoreArtifactKeyInvalid "artifactKeyHash" s.ArtifactKeyHash
+            |> Result.bind (fun () -> validateVintage s.Input)
 
     /// Why a citation is not a `routineRef` (§5.8), or `None` where it is one.
     let private routineFault (r: RoutineRef) : string option =
@@ -1369,16 +1408,8 @@ module Codec =
             Some "a cited routine has no name"
         elif r.Version = "" then
             Some("routine '" + r.Name + "' is cited without a version")
-        elif not (Registry.isContentAddress r.DefinitionHash) then
-            Some(
-                "routine '"
-                + r.Name
-                + "' is cited by '"
-                + r.DefinitionHash
-                + "', which is not a content address (§4.1)"
-            )
         else
-            None
+            addressFault ("routine '" + r.Name + "': definitionHash") r.DefinitionHash
 
     let validateOutputSnapshot (s: OutputSnapshot) : Result<unit, ReadRefusal> =
         let detailOf (q: Quantity) =
@@ -1427,7 +1458,7 @@ module Codec =
                 // A snapshot that answers twice answers nothing (§5.8).
                 let detail = "quantity '" + name + "' is reported twice in one scope"
                 refuse RejectClass.snapshotQuantityDuplicate (InvalidSubmission detail) detail
-            | None, None -> validateVintage s.CompositeKey.Vintage
+            | None, None -> validateCompositeKey s.CompositeKey
 
     let validateScorecard (c: Scorecard) : Result<unit, ReadRefusal> =
         let duplicate =
@@ -1485,7 +1516,7 @@ module Codec =
             | None, None, None ->
                 match routineBroken with
                 | Some(rejectClass, detail) -> refuse rejectClass (InvalidSubmission detail) detail
-                | None -> validateVintage c.CompositeKey.Vintage
+                | None -> validateCompositeKey c.CompositeKey
 
     /// The items of a raw body's list member, for the checks made before a document is
     /// decoded. None where the member is missing or is no list: that is a shape failure,
@@ -1670,8 +1701,7 @@ module Codec =
                                     (Ok(), receipt.Rejected)
                                     ||> List.fold (fun acc r ->
                                         acc |> Result.bind (fun () -> validateRefusal r.Reason))))
-                        | "compositeKey" ->
-                            body bodyValue decodeCompositeKey CompositeKeyDoc (fun k -> validateVintage k.Vintage)
+                        | "compositeKey" -> body bodyValue decodeCompositeKey CompositeKeyDoc validateCompositeKey
                         | "fitOutcome" ->
                             validateOutcomeRefusalRaw bodyValue
                             |> Result.bind (fun () -> body bodyValue decodeFitOutcome FitOutcomeDoc validateOutcome)

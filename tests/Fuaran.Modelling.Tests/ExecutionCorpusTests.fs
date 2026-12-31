@@ -42,6 +42,12 @@ let private runStatefulAs (behave: IModelExecutionBackend -> IModelExecutionBack
     stateful ()
     |> List.collect (Conformance.runStateful (Conformance.referenceIn >> behave) SpecCorpus.load)
 
+/// The vectors such an executor fails, each with the code it fails under.
+let private failingAs behave =
+    runStatefulAs behave
+    |> List.filter (fun r -> not r.Passed)
+    |> List.map (fun r -> r.Vector, r.Code)
+
 /// An executor's answers to the four operations the stateful vectors ask of it.
 type private Answers =
     { Resolve: VintageRef -> Result<ResolvedVintage, Refusal>
@@ -817,10 +823,8 @@ let goRedTests =
                                   Rejected = [] })
                         Score = fun request -> resolvedAs request.Input })
 
-              let failed = runStatefulAs silent |> List.filter (fun r -> not r.Passed)
-
               Expect.equal
-                  (failed |> List.map (fun r -> r.Vector, r.Code) |> List.sort)
+                  (failingAs silent |> List.sort)
                   (refused ()
                    |> List.map (fun (s, _) -> s.Vector.Id, ExecutionCodes.stateIgnored)
                    |> List.sort)
@@ -861,9 +865,7 @@ let goRedTests =
                                   | answer, _ -> answer })
 
               Expect.equal
-                  (runStatefulAs decoding
-                   |> List.filter (fun r -> not r.Passed)
-                   |> List.map (fun r -> r.Vector, r.Code))
+                  (failingAs decoding)
                   [ "registry-query/stateful-cursor-constructed", ExecutionCodes.stateIgnored ]
                   "the constructed cursor was answered, and nothing else is wrong with it"
           }
@@ -893,10 +895,7 @@ let goRedTests =
                                       page.NextCursor |> Option.iter (fun next -> issued[(tie q, next)] <- q)
                                       page) }
 
-                  runStatefulAs (answering tying)
-                  |> List.filter (fun r -> not r.Passed)
-                  |> List.map (fun r -> r.Vector, r.Code)
-                  |> List.sort
+                  failingAs (answering tying) |> List.sort
 
               let filters (q: RegistryQuery) = { q with Page = Page.first 1 }
 
@@ -920,9 +919,7 @@ let goRedTests =
               // D69 — the two readings of §5.2 it rules out. One compares the hash and never
               // the count; the other takes a count the caller does not know for one that differs.
               let failing resolve =
-                  runStatefulAs (answering (fun inner -> { inner with Resolve = resolve inner }))
-                  |> List.filter (fun r -> not r.Passed)
-                  |> List.map (fun r -> r.Vector, r.Code)
+                  failingAs (answering (fun inner -> { inner with Resolve = resolve inner }))
 
               let stating count (v: VintageRef) =
                   { v with
@@ -979,9 +976,7 @@ let goRedTests =
                                   { page with
                                       Outcomes = page.Outcomes |> List.map rekeyed }) }
 
-                  runStatefulAs (answering rekeying)
-                  |> List.filter (fun r -> not r.Passed)
-                  |> List.map (fun r -> r.Vector, r.Code)
+                  failingAs (answering rekeying)
 
               let drifted ids =
                   ids |> List.map (fun id -> id, ExecutionCodes.stateKeyDrift)
@@ -1082,10 +1077,7 @@ let goRedTests =
                         Score = inner.Score >> Result.mapError (fun _ -> other) })
 
               Expect.equal
-                  (runStatefulAs otherwise
-                   |> List.filter (fun r -> not r.Passed)
-                   |> List.map (fun r -> r.Vector, r.Code)
-                   |> List.sort)
+                  (failingAs otherwise |> List.sort)
                   (refused ()
                    |> List.map (fun (s, _) -> s.Vector.Id, ExecutionCodes.stateRefusalDrift)
                    |> List.sort)
@@ -1107,10 +1099,7 @@ let goRedTests =
                                   | answer -> answer })
 
               Expect.equal
-                  (runStatefulAs wholeBatch
-                   |> List.filter (fun r -> not r.Passed)
-                   |> List.map (fun r -> r.Vector, r.Code)
-                   |> List.sort)
+                  (failingAs wholeBatch |> List.sort)
                   (refused ()
                    |> List.filter (fun (s, _) -> s.Vector.Family = "fit-submission")
                    |> List.map (fun (s, _) -> s.Vector.Id, ExecutionCodes.stateRefusalDrift)

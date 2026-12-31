@@ -474,6 +474,16 @@ again, for one added vector and one corrected fixture, `registry-query/page-unit
 moves, and the seam tag stays at 1.6. A backend that pages any query from a cursor it issued passed
 `Conformance.runStateful` before, and fails it now.
 
+The same draft then follows the specification's rule for whose content ref enters a fit's key
+([D74](DECISIONS.md#d74--a-fit-is-keyed-by-the-executors-own-resolution-of-its-vintage-and-a-vector-can-ask-for-a-key)),
+all of it in `Fuaran.Modelling.Execution`. No key the reference executor produces changes: it already keyed a fit by
+its own resolution. Against `v0.9.1` the types are additive: `StatefulAnswer` is new and `ExecutionCodes` gains
+`stateKeyDrift` (`EXEC-STATE-KEY-DRIFT`). One shape this draft introduced changes before any tag carries it:
+`StatefulVector` states the `Answer` it requires, a refusal or a key, where it stated a `Refusal`. `0.10.0` is not
+tagged and no public consumer pins it, so the change rides the draft. `Conformance.pinnedManifestDigest` moves again,
+for four added entries; no existing vector, byte or hash moves, and the seam tag stays at 1.6. A backend that keys a
+fit by the ref it was handed passed `Conformance.runStateful` before, and fails it now.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied

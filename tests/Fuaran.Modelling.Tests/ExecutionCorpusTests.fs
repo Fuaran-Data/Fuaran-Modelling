@@ -28,6 +28,14 @@ let private stateful () =
     | Ok vectors -> vectors
     | Error detail -> failtestf "the stateful vectors do not read: %s" detail
 
+/// Those whose state condemns the request, each with the refusal it must meet.
+let private refused () =
+    stateful ()
+    |> List.choose (fun s ->
+        match s.Answer with
+        | RefusedAs refusal -> Some(s, refusal)
+        | KeyedAs _ -> None)
+
 /// The stateful vectors run against an executor that behaves as `behave` makes it,
 /// over a reference executor holding the stated outcomes and vintages.
 let private runStatefulAs (behave: IModelExecutionBackend -> IModelExecutionBackend) =
@@ -402,14 +410,14 @@ let corpusTests =
                   | Error refusal -> Expect.equal refusal.RejectClass expected id
           }
 
-          test "the refusals decided against executor state are certified against the reference executor" {
+          test "what is decided against executor state is certified against the reference executor" {
               // D64, D67, D68, D69, D73 — no document provokes any of these classes. Each
               // is asserted to have been refused for its state AND to have left the control
               // answered: an executor that refused everything would pass the first alone.
-              let vectors = stateful ()
-
               Expect.equal
-                  (vectors |> List.map (fun s -> s.Vector.Reject, s.Refusal) |> List.sort)
+                  (refused ()
+                   |> List.map (fun (s, refusal) -> s.Vector.Reject, refusal)
+                   |> List.sort)
                   (List.sort
                       [ Some RejectClass.vintageContentRefMismatch, "invalidSubmission"
                         Some RejectClass.vintageContentRefMismatch, "invalidSubmission"
@@ -425,12 +433,28 @@ let corpusTests =
                         Some RejectClass.scoreSurfaceUnavailable, "substrateUnavailable" ])
                   "a vector for each class, three for a cursor and two for a content ref, under the refusal §7.9 gives it"
 
+              // D74 — and the two keys, one for each side that may not know a row count.
+              Expect.equal
+                  (stateful ()
+                   |> List.choose (fun s ->
+                       match s.Answer with
+                       | KeyedAs key -> Some(s.Vector.Id, key.Id)
+                       | RefusedAs _ -> None))
+                  [ "fit-submission/stateful-key-own-rows-unknown", "fit-outcome/composite-key-rows-unknown"
+                    "fit-submission/stateful-key-caller-rows-unknown", "fit-outcome/composite-key" ]
+                  "each names the key of the executor's own resolution"
+
               let ran = results ()
 
-              for s in vectors do
+              for s in stateful () do
                   Expect.isOk (Codec.read (SpecCorpus.load s.Vector)) (s.Vector.Id + ": the reader accepts the request")
 
-                  for code in [ ExecutionCodes.stateRefusalDrift; ExecutionCodes.stateControlUnanswered ] do
+                  let codes =
+                      match s.Answer with
+                      | RefusedAs _ -> [ ExecutionCodes.stateRefusalDrift; ExecutionCodes.stateControlUnanswered ]
+                      | KeyedAs _ -> [ ExecutionCodes.acceptRefused; ExecutionCodes.stateKeyDrift ]
+
+                  for code in codes do
                       Expect.equal
                           (ran
                            |> List.filter (fun r -> r.Vector = s.Vector.Id && r.Code = code)
@@ -797,10 +821,10 @@ let goRedTests =
 
               Expect.equal
                   (failed |> List.map (fun r -> r.Vector, r.Code) |> List.sort)
-                  (stateful ()
-                   |> List.map (fun s -> s.Vector.Id, ExecutionCodes.stateIgnored)
+                  (refused ()
+                   |> List.map (fun (s, _) -> s.Vector.Id, ExecutionCodes.stateIgnored)
                    |> List.sort)
-                  "each vector fails, and only because the request was answered"
+                  "each vector whose request must be refused fails, and only because it was answered"
           }
 
           test "an executor that pages from any cursor it can decode is caught, by one vector alone" {
@@ -918,6 +942,97 @@ let goRedTests =
                   "a count the caller does not know was refused"
           }
 
+          test "an executor that keys a fit by any ref but its own resolution is caught" {
+              // D74 — §4.3. Each of these accepts what it should and registers a sound outcome,
+              // and differs from the rule only in whose row count the key carries.
+              let own, caller =
+                  "fit-submission/stateful-key-own-rows-unknown", "fit-submission/stateful-key-caller-rows-unknown"
+
+              let failing (keyedBy: ContentRef -> ContentRef -> ContentRef) =
+                  let rekeying (inner: Answers) =
+                      let submitted = ResizeArray<FitSubmission>()
+
+                      let rekeyed (o: FitOutcome) =
+                          submitted
+                          |> Seq.tryFind (fun s -> s.SpecHash = o.CompositeKey.SpecHash)
+                          |> Option.map (fun s ->
+                              let content =
+                                  Option.map2 keyedBy s.Vintage.ContentRef o.CompositeKey.Vintage.ContentRef
+
+                              let key =
+                                  { o.CompositeKey with
+                                      Vintage = { s.Vintage with ContentRef = content } }
+
+                              { o with
+                                  CompositeKeyHash = Codec.compositeKeyHash key
+                                  CompositeKey = key })
+                          |> Option.defaultValue o
+
+                      { inner with
+                          Submit =
+                              fun batch ->
+                                  submitted.AddRange batch.Submissions
+                                  inner.Submit batch
+                          Query =
+                              inner.Query
+                              >> Result.map (fun page ->
+                                  { page with
+                                      Outcomes = page.Outcomes |> List.map rekeyed }) }
+
+                  runStatefulAs (answering rekeying)
+                  |> List.filter (fun r -> not r.Passed)
+                  |> List.map (fun r -> r.Vector, r.Code)
+
+              let drifted ids =
+                  ids |> List.map (fun id -> id, ExecutionCodes.stateKeyDrift)
+
+              let counting choose (carried: ContentRef) (resolved: ContentRef) =
+                  { resolved with
+                      RowCount = choose carried.RowCount resolved.RowCount }
+
+              Expect.isEmpty (failing (fun _ resolved -> resolved)) "keyed by its own resolution, it conforms"
+
+              Expect.equal
+                  (failing (fun carried _ -> carried))
+                  (drifted [ own; caller ])
+                  "keyed by the ref it was handed"
+
+              Expect.equal (failing (counting Option.orElse)) (drifted [ own ]) "keyed by whichever count is known"
+
+              Expect.equal
+                  (failing (counting (Option.map2 (fun _ known -> known))))
+                  (drifted [ caller ])
+                  "keyed by the count only where both know it"
+          }
+
+          test "an executor that refuses a fit its state accepts, or registers none, is caught" {
+              let failing change =
+                  runStatefulAs (answering change)
+                  |> List.filter (fun r -> not r.Passed && r.Vector.StartsWith "fit-submission/stateful-key-")
+                  |> List.map (fun r -> r.Code)
+
+              Expect.equal
+                  (failing (fun inner ->
+                      { inner with
+                          Submit =
+                              inner.Submit
+                              |> onReceipt (fun receipt ->
+                                  { receipt with
+                                      Accepted = []
+                                      Rejected =
+                                          [ { Index = 0
+                                              Reason = InvalidSubmission "a row count is not known" } ] }) }))
+                  [ ExecutionCodes.acceptRefused; ExecutionCodes.acceptRefused ]
+                  "the item was refused"
+
+              Expect.equal
+                  (failing (fun inner ->
+                      { inner with
+                          Query = inner.Query >> Result.map (fun page -> { page with Outcomes = [] }) }))
+                  [ ExecutionCodes.stateKeyDrift; ExecutionCodes.stateKeyDrift ]
+                  "nothing was registered, so nothing shows the key"
+          }
+
           test "an executor that refuses every request, or refuses under another class, is caught" {
               // Refusing everything, always under the refusal a vector names, satisfies that
               // vector on its own; the control is what tells a refusal decided against the
@@ -937,8 +1052,8 @@ let goRedTests =
                           Accepted = []
                           Rejected = change receipt.Rejected })
 
-              for s in stateful () do
-                  let refusal = refusals[s.Refusal]
+              for s, named in refused () do
+                  let refusal = refusals[named]
 
                   let refuseAll =
                       answering (fun inner ->
@@ -971,8 +1086,8 @@ let goRedTests =
                    |> List.filter (fun r -> not r.Passed)
                    |> List.map (fun r -> r.Vector, r.Code)
                    |> List.sort)
-                  (stateful ()
-                   |> List.map (fun s -> s.Vector.Id, ExecutionCodes.stateRefusalDrift)
+                  (refused ()
+                   |> List.map (fun (s, _) -> s.Vector.Id, ExecutionCodes.stateRefusalDrift)
                    |> List.sort)
                   "a refusal under another class is not the refusal any vector names"
 
@@ -996,11 +1111,11 @@ let goRedTests =
                    |> List.filter (fun r -> not r.Passed)
                    |> List.map (fun r -> r.Vector, r.Code)
                    |> List.sort)
-                  (stateful ()
-                   |> List.filter (fun s -> s.Vector.Family = "fit-submission")
-                   |> List.map (fun s -> s.Vector.Id, ExecutionCodes.stateRefusalDrift)
+                  (refused ()
+                   |> List.filter (fun (s, _) -> s.Vector.Family = "fit-submission")
+                   |> List.map (fun (s, _) -> s.Vector.Id, ExecutionCodes.stateRefusalDrift)
                    |> List.sort)
-                  "every submission vector fails, and no other"
+                  "every submission that must be refused fails, and no other"
           }
 
           test "the reference executor refuses each stateful vector in the terms its state gives" {
@@ -1047,6 +1162,18 @@ let goRedTests =
               // One outcome issues no cursor, so nothing shows the refusal was the state's.
               withState "[ \"registry-query/page-last.json\" ]"
               |> expectFailure ExecutionCodes.stateControlUnanswered
+
+              // The key a submission is to be given is a composite key, and one the corpus holds.
+              for key in [ "fit-outcome/no-such-key.json"; "fit-outcome/outcome.json" ] do
+                  let named = "\"key\": \"fit-outcome/composite-key.json\""
+                  Expect.stringContains (SpecCorpus.manifestText ()) named "the probe matches the manifest"
+
+                  Conformance.run
+                      certifyingProfile
+                      ((SpecCorpus.manifestText ()).Replace(named, "\"key\": \"" + key + "\""))
+                      m
+                      SpecCorpus.load
+                  |> expectFailure ExecutionCodes.stateUnusable
 
               let cursorVector =
                   m.Vectors

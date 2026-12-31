@@ -2341,7 +2341,7 @@ control.
 
 **The executor's own unknown count is tested here and not in the corpus.** No document of the corpus states a
 resolution with a `null` count, so no vector can put an executor in that state. A test of the reference
-executor covers it.
+executor covers it. *(D74 adds that document, and a vector over it.)*
 
 **Stability.** Additive: no type or signature changes, and no request changes its answer but in the wording of
 a refusal. It rides the untagged `0.10.0` draft. The manifest pin moves once, for one added entry; no existing
@@ -2512,3 +2512,42 @@ caught.
 cursor from one query to another gets `invalidQuery`. It rides the draft. The manifest pin moves once, for one
 added vector and for `registry-query/page-units`, whose bytes the specification corrected; no other vector,
 byte or hash moves, and the seam tag stays at `1.6`.
+
+## D74 — A fit is keyed by the executor's own resolution of its vintage, and a vector can ask for a key
+
+Since D69 a carried content ref and the executor's own can match and still hash differently: one states a row
+count and the other says `null`. The specification did not say which of the two enters the composite key, so two
+conformant executors could give one fit two names, and a registry query by key would find it on one and not on
+the other. It now says (its §4.3; Phase 138): the key's `vintage` is the executor's own resolution, whole, and
+never the ref the submission carried.
+
+**The reference executor already did this, and no key it produces changes.** It built the key from what it
+resolved. That was one executor's reading, and no vector held it there: with the key built from the submission's
+ref instead, all of the corpus as it was still passed. A test now pins it for both counts, on both sides, and for a
+submission that carries no content ref at all. All of them are one fit.
+
+**Two vectors, because each passes an executor the other catches.** In one the resolution does not know the
+count and in the other the submission does not. An executor that keys by the submission's ref fails both. One
+that keys by whichever count is known fails only the first, and one that writes a count only where both sides
+know it fails only the second.
+
+**A vector may now ask for a key.** `stateful-reject` can only say that a request is refused, and these
+requests must be accepted. The specification adds a kind for them, `stateful-accept`, which names the composite
+key the fit must be registered under. `StatefulVector` therefore carries the answer its state requires, a
+refusal or a key, and `Conformance.statefulVectors` and `runStateful` serve both kinds. A second list beside
+the first would have let a backend's own suite go on running the refusals alone and report nothing missing.
+
+**The provider in the vector's key is a stand-in.** An executor has a provider id and version of its own, so
+the harness puts those in place of the file's before it compares. It reads the outcome as soon as the receipt
+is back, because it has no way to wait; a backend that fits in its own time is composed in the harness so that
+the fit is registered when the submission returns.
+
+**What the rule does not settle.** Two executors that hold the same bytes, one knowing the row count and the
+other not, resolve the vintage to different refs and so still give one fit two keys. So does one executor that
+learns a count it did not have. The specification states the first and decides neither.
+
+**Stability.** `StatefulVector.Refusal` becomes `Answer`, and `StatefulAnswer` is new. `StatefulVector` exists
+only in the untagged `0.10.0` draft, so against `v0.9.1` the change is additive. `ExecutionCodes` gains
+`stateKeyDrift`, and `acceptRefused` also reports a submission that had to be accepted. The manifest pin moves
+once, for four added entries: the two vectors, the resolution with no row count, and the key it gives. No
+existing vector, byte or hash moves, and the seam tag stays at `1.6`.

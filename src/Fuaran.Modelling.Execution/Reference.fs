@@ -306,7 +306,9 @@ module ReferenceExecutor =
               IsLatest = true }
 
         /// What this executor reports about one fit. Every number is a function of the
-        /// key; nothing is measured, because nothing ran.
+        /// key; nothing is measured, because nothing ran. `pinned` is this executor's own
+        /// resolution of the vintage, and the key carries it whole: the ref the submission
+        /// carried may match it and still hash differently (§4.3).
         let outcomeOf (pinned: VintageRef) (s: FitSubmission) : FitOutcome =
             let key =
                 { SpecHash = s.SpecHash

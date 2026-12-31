@@ -25,11 +25,12 @@ namespace Fuaran.Modelling.Execution
 //      manifest names. This catches the drift the pin cannot: a mirror that
 //      re-pinned without re-reading.
 //
-//  One kind of vector asks something of an EXECUTOR rather than of the mirror. A
+//  Two kinds of vector ask something of an EXECUTOR rather than of the mirror. A
 //  `stateful-reject` vector (§9.1.1) is a sound document that only the state of the
-//  executor it is put to condemns, so it is run against a backend composed in that
-//  state: by `run` against the in-memory reference executor, and by `runStateful`
-//  against whatever backend its caller composes.
+//  executor it is put to condemns, and a `stateful-accept` vector (§9.1.2) a submission
+//  whose key that state decides. Both are run against a backend composed in the state: by
+//  `run` against the in-memory reference executor, and by `runStateful` against whatever
+//  backend its caller composes.
 //
 //  And two things the corpus asks of a HARNESS rather than of an emitter, both
 //  implemented here because a conformance suite is exactly the kind of code that
@@ -78,7 +79,7 @@ type Vector =
         /// reject vector is a SUBMITTER's pre-emit obligation, because the executor is
         /// forbidden to check it.
         Profile: string
-        /// `round-trip` | `hash` | `reject` | `accept` | `stateful-reject`.
+        /// `round-trip` | `hash` | `reject` | `accept` | `stateful-reject` | `stateful-accept`.
         Kind: string
         File: string
         /// The digest of the fixture's own bytes.
@@ -110,16 +111,24 @@ type Manifest =
         Vectors: Vector list
     }
 
-/// A `stateful-reject` vector (§9.1.1): a request a conformant reader accepts, and the
-/// executor state that condemns it.
+/// What an executor in a stated state must make of a vector's request.
+type StatefulAnswer =
+    /// Refuse it, with this `class` of the §5.7 refusal (`stateful-reject`, §9.1.1).
+    | RefusedAs of refusal: string
+    /// Accept the submission, and register the fit under the composite key this vector is,
+    /// whose provider stands in for the executor's own (`stateful-accept`, §9.1.2).
+    | KeyedAs of key: Vector
+
+/// A vector decided against executor state: a request a conformant reader accepts, the
+/// state, and the answer that state requires.
 type StatefulVector =
     {
         /// The request, enumerated like any other vector.
         Vector: Vector
         /// The documents the executor has already answered with, each a vector of its own.
         State: Vector list
-        /// The `class` of the §5.7 refusal the executor must answer with.
-        Refusal: string
+        /// What the executor must answer.
+        Answer: StatefulAnswer
     }
 
 /// What a vector's `state` says of the executor, read (§9.1.1).
@@ -172,8 +181,8 @@ module ExecutionCodes =
     let rejectAccepted = "EXEC-REJECT-ACCEPTED"
     /// A document was refused with the wrong class.
     let rejectClassDrift = "EXEC-REJECT-CLASS-DRIFT"
-    /// A forward-compatibility vector was refused — the implementation will break on
-    /// the next additive change.
+    /// A vector that must be answered was refused: a forward-compatibility one, so the
+    /// implementation will break on the next additive change, or a `stateful-accept` one.
     let acceptRefused = "EXEC-ACCEPT-REFUSED"
     /// An accepted document was not interpreted as the manifest states.
     let interpretationDrift = "EXEC-INTERPRETATION-DRIFT"
@@ -181,8 +190,8 @@ module ExecutionCodes =
     /// check (§4.2 rule 2), because a party that verifies a hash it was handed has no
     /// conformant action available in the failing case.
     let preEmitCheckedByReader = "EXEC-PRE-EMIT-CHECKED-BY-READER"
-    /// A `stateful-reject` vector could not be run: its state is absent, unreadable, or
-    /// says nothing this harness can put an executor in.
+    /// A stateful vector could not be run: its state is absent, unreadable, or says
+    /// nothing this harness can put an executor in, or the key it names is not one.
     let stateUnusable = "EXEC-STATE-UNUSABLE"
     /// The executor answered a request its own state condemns.
     let stateIgnored = "EXEC-STATE-IGNORED"
@@ -191,6 +200,9 @@ module ExecutionCodes =
     /// The executor, in the same state, did not answer a request that state does not
     /// condemn, so its refusal of the vector says nothing about the state.
     let stateControlUnanswered = "EXEC-STATE-CONTROL-UNANSWERED"
+    /// The executor registered an accepted fit under another composite key than its own
+    /// resolution of the vintage gives (§4.3), or registered none.
+    let stateKeyDrift = "EXEC-STATE-KEY-DRIFT"
 
 /// The harness.
 [<RequireQualifiedAccess>]
@@ -203,7 +215,7 @@ module Conformance =
     /// vectors, and re-pin in the same commit. A pin advanced by itself is a snapshot
     /// that has stopped being one.
     let pinnedManifestDigest =
-        "8cef40f6e9ed1a118e8e14a4f324dc1cfb1e1d7f7e76e0fe8113a052e32cab0f"
+        "3d24e893264885ad8bb17785e0a5133b47ddc9d364c32ab3bdbfa15fd620efb8"
 
     /// The families this snapshot implements. A manifest naming one that is not here
     /// is a specification that grew a shape the mirror does not model.
@@ -283,11 +295,12 @@ module Conformance =
               Profiles = profiles
               Vectors = entries |> List.map vectorOf })
 
-    let private statefulKind = "stateful-reject"
+    let private statefulReject = "stateful-reject"
+    let private statefulAccept = "stateful-accept"
 
-    /// The manifest's `stateful-reject` vectors, each with the state and the refusal its
-    /// entry carries beyond an ordinary vector's (§9.1.1). An entry that names no state,
-    /// no refusal, or a file the manifest does not enumerate is an error, because a vector
+    /// The manifest's stateful vectors, each with the state and the answer its entry
+    /// carries beyond an ordinary vector's (§9.1.1, §9.1.2). An entry that names no state,
+    /// no answer, or a file the manifest does not enumerate is an error, because a vector
     /// whose state is missing would be run against an executor in no particular state.
     let statefulVectors (manifestText: string) : Result<StatefulVector list, string> =
         entriesOf manifestText
@@ -299,17 +312,31 @@ module Conformance =
                 let v = vectorOf entry
                 let files = strList "state" entry
 
-                match str "refusal" entry, files |> List.filter (fun f -> not (byFile.ContainsKey f)) with
+                let answer =
+                    if v.Kind = statefulReject then
+                        str "refusal" entry
+                        |> Option.map (RefusedAs >> Ok)
+                        |> Option.defaultValue (Error(v.Id + " names no refusal"))
+                    else
+                        str "key" entry
+                        |> Option.bind byFile.TryFind
+                        |> Option.map (KeyedAs >> Ok)
+                        |> Option.defaultValue (Error(v.Id + " names no key the manifest enumerates"))
+
+                match answer, files |> List.filter (fun f -> not (byFile.ContainsKey f)) with
                 | _, unknown :: _ -> Error(v.Id + " states a document the manifest does not enumerate: " + unknown)
-                | None, _ -> Error(v.Id + " names no refusal")
-                | Some _, [] when List.isEmpty files -> Error(v.Id + " states no executor state")
-                | Some refusal, [] ->
+                | Error detail, _ -> Error detail
+                | Ok _, [] when List.isEmpty files -> Error(v.Id + " states no executor state")
+                | Ok answer, [] ->
                     Ok
                         { Vector = v
                           State = files |> List.map (fun f -> byFile[f])
-                          Refusal = refusal }
+                          Answer = answer }
 
-            (entries |> List.filter (fun e -> str "kind" e = Some statefulKind), Ok [])
+            let isStateful entry =
+                List.contains (str "kind" entry) [ Some statefulReject; Some statefulAccept ]
+
+            (entries |> List.filter isStateful, Ok [])
             ||> List.foldBack (fun entry acc ->
                 acc |> Result.bind (fun read' -> read entry |> Result.map (fun s -> s :: read'))))
 
@@ -570,11 +597,13 @@ module Conformance =
             | "hash" -> checkHash v text
             | "reject" -> checkReject v text
             | "accept" -> checkAccept v text
-            | kind when kind = statefulKind ->
+            | kind when kind = statefulReject || kind = statefulAccept ->
                 [ fail
                       v.Id
                       ExecutionCodes.stateUnusable
-                      "a stateful-reject vector is run against an executor in its state: use `runStateful`" ]
+                      ("a "
+                       + kind
+                       + " vector is run against an executor in its state: use `runStateful`") ]
             | unknown -> [ fail v.Id ExecutionCodes.familyUnknown ("unknown vector kind '" + unknown + "'") ]
 
         bytes :: behaviour
@@ -632,7 +661,7 @@ module Conformance =
         | ScoreRequestDoc score -> Ok(backend.Score score |> Result.map ignore)
         | FitSubmissionDoc submission ->
             // §5.3 — an item is refused on the receipt, never by refusing its batch.
-            match Port.submitOne backend "stateful-reject" submission with
+            match Port.submitOne backend "stateful" submission with
             | Ok { Accepted = [ { Index = 0 } ]
                    Rejected = [] } -> Ok(Ok())
             | Ok { Accepted = []
@@ -813,12 +842,117 @@ module Conformance =
                 ask asked control
                 |> answered "the request, changed only in what the state condemns")
 
-    /// Run one `stateful-reject` vector against an executor (§9.1.1).
+    /// Is the request refused as its state requires, and one that state does not condemn
+    /// still answered (§9.1.1)?
+    let private checkRefused
+        (compose: ExecutorState -> IModelExecutionBackend)
+        (s: StatefulVector)
+        (state: ExecutorState)
+        (request: Document)
+        (expected: string)
+        : CheckResult list =
+        let v = s.Vector
+        let backend = compose state
+
+        match
+            requestOf backend state request
+            |> Result.mapError (fun detail -> ExecutionCodes.stateControlUnanswered, detail)
+            |> Result.bind (ask backend)
+        with
+        | Error(code, detail) -> [ fail v.Id code detail ]
+        | Ok answer ->
+            let refusal =
+                match answer with
+                | Ok() ->
+                    fail
+                        v.Id
+                        ExecutionCodes.stateIgnored
+                        ("the executor answered a request its state condemns; it must be refused as '"
+                         + Option.defaultValue "" v.Reject
+                         + "'")
+                | Error refusal when Refusal.wireClass refusal = expected ->
+                    pass v.Id ExecutionCodes.stateRefusalDrift ("refused: " + Refusal.describe refusal)
+                | Error refusal ->
+                    fail
+                        v.Id
+                        ExecutionCodes.stateRefusalDrift
+                        ("expected '"
+                         + expected
+                         + "', got '"
+                         + Refusal.wireClass refusal
+                         + "': "
+                         + Refusal.describe refusal)
+
+            let control =
+                match askControl compose backend state request with
+                | Ok detail -> pass v.Id ExecutionCodes.stateControlUnanswered ("answered: " + detail)
+                | Error detail -> fail v.Id ExecutionCodes.stateControlUnanswered detail
+
+            [ refusal; control ]
+
+    /// Is the submission accepted, and the fit registered under the key its state gives
+    /// (§9.1.2)? The provider in `key` stands in for the executor's own.
+    let private checkKeyed
+        (backend: IModelExecutionBackend)
+        (s: StatefulVector)
+        (submission: FitSubmission)
+        (key: CompositeKey)
+        : CheckResult list =
+        let id = s.Vector.Id
+
+        let expected =
+            { key with
+                ProviderId = backend.ProviderId
+                ProviderVersion = backend.ProviderVersion }
+
+        let registered () =
+            backend.GetOutcomes
+                { SpecHashes = [ submission.SpecHash ]
+                  Vintages = []
+                  Statuses = []
+                  BatchId = None
+                  Page = Page.first Page.maxLimit }
+            |> Result.map (fun page ->
+                page.Outcomes
+                |> List.filter (fun o -> o.CompositeKey.Seed = submission.Seed)
+                |> List.map (fun o -> o.CompositeKeyHash, o.CompositeKey))
+
+        match ask backend (FitSubmissionDoc submission) with
+        | Error(code, detail) -> [ fail id code detail ]
+        | Ok(Error refusal) ->
+            [ fail id ExecutionCodes.acceptRefused ("the submission was refused: " + Refusal.describe refusal) ]
+        | Ok(Ok()) ->
+            let keyed =
+                match registered () with
+                | Error refusal -> Error("the outcomes were not read: " + Refusal.describe refusal)
+                | Ok [] -> Error "the submission was accepted and no outcome is registered for it"
+                | Ok found ->
+                    found
+                    |> List.tryFind (fun f -> f <> (Codec.compositeKeyHash expected, expected))
+                    |> Option.map (fun (hash, other) ->
+                        "expected\n  "
+                        + Codec.render (CompositeKeyDoc expected)
+                        + "\ngot, as "
+                        + hash
+                        + "\n  "
+                        + Codec.render (CompositeKeyDoc other))
+                    |> Option.map Error
+                    |> Option.defaultValue (Ok())
+
+            [ pass id ExecutionCodes.acceptRefused "accepted, as its state requires"
+              match keyed with
+              | Ok() -> pass id ExecutionCodes.stateKeyDrift "registered under the executor's own resolution"
+              | Error detail -> fail id ExecutionCodes.stateKeyDrift detail ]
+
+    /// Run one stateful vector against an executor (§9.1.1, §9.1.2).
     ///
     /// `compose` builds the executor under test in the state the vector gives. The request
-    /// must round-trip like any sound document, the executor must refuse it as the refusal
-    /// the manifest names, and it must still answer a request the same state does not
-    /// condemn: without that last check an executor that refuses everything passes.
+    /// must round-trip like any sound document. Where the vector is a refusal, the executor
+    /// must refuse it as the manifest names, and must still answer a request the same state
+    /// does not condemn: without that last check an executor that refuses everything passes.
+    /// Where it is a key, the executor must accept the submission and register the fit under
+    /// that key. The outcome is read as soon as the receipt is, so a backend that fits in its
+    /// own time is composed here so that a submission returns once its fit is registered.
     let runStateful
         (compose: ExecutorState -> IModelExecutionBackend)
         (load: Vector -> string)
@@ -833,43 +967,15 @@ module Conformance =
             | Error _, _ -> []
             | _, Error detail -> [ fail v.Id ExecutionCodes.stateUnusable detail ]
             | Ok request, Ok state ->
-                let backend = compose state
-
-                match
-                    requestOf backend state request
-                    |> Result.mapError (fun detail -> ExecutionCodes.stateControlUnanswered, detail)
-                    |> Result.bind (ask backend)
-                with
-                | Error(code, detail) -> [ fail v.Id code detail ]
-                | Ok answer ->
-                    let refusal =
-                        match answer with
-                        | Ok() ->
-                            fail
-                                v.Id
-                                ExecutionCodes.stateIgnored
-                                ("the executor answered a request its state condemns; it must be refused as '"
-                                 + Option.defaultValue "" v.Reject
-                                 + "'")
-                        | Error refusal when Refusal.wireClass refusal = s.Refusal ->
-                            pass v.Id ExecutionCodes.stateRefusalDrift ("refused: " + Refusal.describe refusal)
-                        | Error refusal ->
-                            fail
-                                v.Id
-                                ExecutionCodes.stateRefusalDrift
-                                ("expected '"
-                                 + s.Refusal
-                                 + "', got '"
-                                 + Refusal.wireClass refusal
-                                 + "': "
-                                 + Refusal.describe refusal)
-
-                    let control =
-                        match askControl compose backend state request with
-                        | Ok detail -> pass v.Id ExecutionCodes.stateControlUnanswered ("answered: " + detail)
-                        | Error detail -> fail v.Id ExecutionCodes.stateControlUnanswered detail
-
-                    [ refusal; control ]
+                match s.Answer with
+                | RefusedAs expected -> checkRefused compose s state request expected
+                | KeyedAs key ->
+                    match request, Codec.read (load key) with
+                    | FitSubmissionDoc submission, Ok(CompositeKeyDoc key) ->
+                        checkKeyed (compose state) s submission key
+                    | _, Ok(CompositeKeyDoc _) ->
+                        [ fail v.Id ExecutionCodes.stateUnusable (Document.kindOf request + " is given no key") ]
+                    | _ -> [ fail v.Id ExecutionCodes.stateUnusable (key.Id + " is not a composite key") ]
 
         checkFixtureBytes v text :: checkRoundTrip v text @ behaviour
 
@@ -908,7 +1014,7 @@ module Conformance =
                     | SubstrateUnavailable surface -> Some surface
                     | _ -> None) }
 
-    /// Run a whole profile against the corpus. A `stateful-reject` vector is run against
+    /// Run a whole profile against the corpus. A stateful vector is run against
     /// the in-memory reference executor; every other vector against this mirror.
     ///
     /// `load` reads a vector's bytes; it is the host's, because this library performs

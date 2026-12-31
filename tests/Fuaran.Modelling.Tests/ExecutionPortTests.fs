@@ -704,6 +704,52 @@ let referenceExecutorTests =
                       Expect.stringContains (Refusal.describe refusal) stated "and says what each side states"
           }
 
+          test "a fit is keyed by the executor's own resolution, whatever content ref it was submitted with" {
+              // D74 — §4.3. Every one of these matches the resolution under §5.2 and would be
+              // given another hash by the count it states, or by carrying no content ref at all.
+              let stating count =
+                  { panel with
+                      ContentRef =
+                          Some
+                              { panel.ContentRef.Value with
+                                  RowCount = count } }
+
+              let s = wireSubmission "{\"family\":\"linear\"}" []
+
+              for held in [ Some 10L; None ] do
+                  let port =
+                      ReferenceExecutor.create
+                          { config with
+                              Vintages = [ stating held ] }
+
+                  for carried in [ stating (Some 10L); stating None; { panel with ContentRef = None } ] do
+                      match Port.submitOne port "batch-keyed" { s with Vintage = carried } with
+                      | Ok { Accepted = [ _ ] } -> ()
+                      | other -> failtestf "%A against %A: %A" carried held other
+
+                  match
+                      port.GetOutcomes
+                          { SpecHashes = [ s.SpecHash ]
+                            Vintages = []
+                            Statuses = []
+                            BatchId = None
+                            Page = Page.first Page.maxLimit }
+                  with
+                  | Ok { Outcomes = [ only ] } ->
+                      Expect.equal only.CompositeKey.Vintage (stating held) "the vintage in the key is the resolution"
+
+                      Expect.equal
+                          only.CompositeKeyHash
+                          (Codec.compositeKeyHash
+                              { SpecHash = s.SpecHash
+                                Vintage = stating held
+                                Seed = s.Seed
+                                ProviderId = config.ProviderId
+                                ProviderVersion = config.ProviderVersion })
+                          "and the fit is named by it"
+                  | other -> failtestf "one fit was given other than one name: %A" other
+          }
+
           test "scoring lands predictions as a new vintage, and refuses to overwrite its own input" {
               let port = executor ()
               let payload = minted "{\"family\":\"linear\",\"terms\":[\"price\"]}"

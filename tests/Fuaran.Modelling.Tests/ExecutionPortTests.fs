@@ -62,6 +62,16 @@ let private wireSubmission (body: string) (gates: Gate list) : FitSubmission =
       Gates = gates
       SubmitterClass = SubmitterHuman }
 
+/// An executor that has fitted `count` specifications, submitted one at a time in one batch.
+let private filled (batchId: string) (count: int) : IModelExecutionBackend =
+    let port = executor ()
+
+    for i in 1..count do
+        Port.submitOne port batchId (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
+        |> ignore
+
+    port
+
 /// A gate the reference executor's deterministic diagnostic always clears, and one it
 /// never does. Both are derived from what the executor actually produces rather than
 /// guessed, because a gate fixture that happens to pass teaches nothing.
@@ -359,11 +369,7 @@ let referenceExecutorTests =
           }
 
           test "paging is deterministic, ordered, and total" {
-              let port = executor ()
-
-              for i in 1..7 do
-                  Port.submitOne port "batch-page" (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
-                  |> ignore
+              let port = filled "batch-page" 7
 
               let query =
                   { SpecHashes = []
@@ -415,19 +421,7 @@ let referenceExecutorTests =
           test "a cursor this executor would write is refused until the executor issues it" {
               // D68 — the text is exactly what this executor would write, so what refuses it
               // is that it was never handed out, and nothing about how it reads.
-              let filled () =
-                  let port = executor ()
-
-                  for i in 1..3 do
-                      Port.submitOne
-                          port
-                          "batch-built"
-                          (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
-                      |> ignore
-
-                  port
-
-              let port = filled ()
+              let port = filled "batch-built" 3
 
               let query page =
                   { SpecHashes = []
@@ -446,7 +440,7 @@ let referenceExecutorTests =
 
               // Another executor holding the same outcomes writes it.
               let built =
-                  match (filled ()).GetOutcomes(query (Page.first 1)) with
+                  match (filled "batch-built" 3).GetOutcomes(query (Page.first 1)) with
                   | Ok { NextCursor = Some cursor } -> cursor
                   | other -> failtestf "expected a page with more to read, got %A" other
 
@@ -482,11 +476,7 @@ let referenceExecutorTests =
           test "an issued cursor pages the query it was issued for, at any limit, and no other" {
               // D73 — what moves is never the answer: every query here matches the position the
               // cursor names, so an executor that went by the position alone would page them all.
-              let port = executor ()
-
-              for i in 1..3 do
-                  Port.submitOne port "batch-tied" (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
-                  |> ignore
+              let port = filled "batch-tied" 3
 
               let hashes, vintages =
                   match
@@ -547,11 +537,7 @@ let referenceExecutorTests =
 
           test "an artifact cursor is tied to its query too, and is never an outcome cursor" {
               // D73 — `ArtifactQuery` is this port's own, so the specification does not ask this.
-              let port = executor ()
-
-              for i in 1..3 do
-                  Port.submitOne port "batch-tied" (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
-                  |> ignore
+              let port = filled "batch-tied" 3
 
               let artifacts hashes page =
                   port.QueryArtifacts
@@ -763,11 +749,7 @@ let referenceExecutorTests =
           }
 
           test "artifacts can be queried, a page at a time" {
-              let port = executor ()
-
-              for i in 1..3 do
-                  Port.submitOne port "batch-art" (wireSubmission (sprintf "{\"family\":\"linear\",\"i\":%d}" i) [])
-                  |> ignore
+              let port = filled "batch-art" 3
 
               match
                   port.QueryArtifacts

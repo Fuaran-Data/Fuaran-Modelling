@@ -120,8 +120,9 @@ type OutputProjectionRefusal =
     | OutputNonFinite of where: string
     /// The projected document breaks a rule of its family, under the §7.9 class a reader
     /// would refuse it with: an inverted interval, an empty distribution, a quantity twice in
-    /// one scope, a criterion with two rows, a margin on an unevaluated row, or a routine whose
-    /// definition hash is not a content address, which the record does not check.
+    /// one scope, a criterion with two rows, a margin on an unevaluated row, or a hash in a
+    /// member typed as a content address that is not one (a routine's definition hash, which
+    /// the record does not check, or one of the wire key's own hashes).
     | OutputUncarriable of ReadRefusal
 
 /// Mapping between the manager's records and the mirrored wire objects.

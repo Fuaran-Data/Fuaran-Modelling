@@ -814,6 +814,18 @@ module Conformance =
     let private ok family case code detail = check family case code true detail
     let private fail family case code detail = check family case code false detail
 
+    /// One check of a declared catalogue as a whole: it passes with `okText`, or fails naming
+    /// every offending member.
+    let private declaredCheck family code okText failText (offending: string list) =
+        if List.isEmpty offending then
+            ok family "*" code okText
+        else
+            fail family "*" code (failText + String.concat ", " offending)
+
+    /// The keys more than one member has.
+    let private repeated (key: 'a -> 'k) (xs: 'a list) : 'k list =
+        xs |> List.countBy key |> List.filter (fun (_, n) -> n > 1) |> List.map fst
+
     /// Import a fixture source, or report the import failure under the family's own name.
     let private tryImport
         (d: IDialect<'Spec>)
@@ -872,11 +884,7 @@ module Conformance =
                 ok family "vocabulary" Codes.vocabularyEmpty (sprintf "%d terms" (List.length d.Vocabulary))
 
         let vocabDuplicate =
-            let dupes =
-                d.Vocabulary
-                |> List.countBy id
-                |> List.filter (fun (_, n) -> n > 1)
-                |> List.map fst
+            let dupes = d.Vocabulary |> repeated id
 
             if List.isEmpty dupes then
                 ok family "vocabulary" Codes.vocabularyDuplicate "no duplicate terms"
@@ -1236,11 +1244,7 @@ module Conformance =
         let family = "gates"
         let declared = d.DefaultGates
 
-        let duplicates =
-            declared
-            |> List.countBy (fun g -> g.Request.Name)
-            |> List.filter (fun (_, n) -> n > 1)
-            |> List.map fst
+        let duplicates = declared |> repeated (fun g -> g.Request.Name)
 
         let dupCheck =
             if List.isEmpty duplicates then
@@ -1380,11 +1384,7 @@ module Conformance =
         if List.isEmpty declared then
             [ ok family "*" Codes.invariantDuplicate "the dialect declares no invariant comparators (optional)" ]
         else
-            let dupes =
-                declared
-                |> List.countBy (fun c -> c.Id)
-                |> List.filter (fun (_, n) -> n > 1)
-                |> List.map fst
+            let dupes = declared |> repeated (fun c -> c.Id)
 
             let dupCheck =
                 if List.isEmpty dupes then
@@ -1536,11 +1536,7 @@ module Conformance =
         if List.isEmpty declared then
             [ ok family "*" Codes.outputDuplicate "the dialect declares no output quantities (optional)" ]
         else
-            let dupes =
-                declared
-                |> List.countBy (fun q -> q.Name)
-                |> List.filter (fun (_, n) -> n > 1)
-                |> List.map fst
+            let dupes = declared |> repeated (fun q -> q.Name)
 
             let undescribed =
                 declared
@@ -1554,23 +1550,20 @@ module Conformance =
                 |> List.filter (fun q -> List.contains ShapeKind q.Admits = List.isEmpty q.Shapes)
                 |> List.map (fun q -> q.Name)
 
-            let check' code okText failText xs =
-                if List.isEmpty xs then
-                    ok family "*" code okText
-                else
-                    fail family "*" code (failText + String.concat ", " xs)
-
-            [ check'
+            [ declaredCheck
+                  family
                   Codes.outputDuplicate
                   (sprintf "%d quantities, names distinct" (List.length declared))
                   "duplicated quantity names: "
                   dupes
-              check'
+              declaredCheck
+                  family
                   Codes.outputUndescribed
                   "every quantity carries a name and a description"
                   "missing a name or a description: "
                   undescribed
-              check'
+              declaredCheck
+                  family
                   Codes.outputShapes
                   "shape labels are declared exactly where a shape expectation applies"
                   "shape labels and the shape expectation disagree for: "
@@ -1767,11 +1760,7 @@ module Conformance =
         else
             let quantities = Seam.quantities d
 
-            let dupes =
-                declared
-                |> List.countBy (fun r -> r.Id)
-                |> List.filter (fun (_, n) -> n > 1)
-                |> List.map fst
+            let dupes = declared |> repeated (fun r -> r.Id)
 
             let undescribed =
                 declared
@@ -1796,28 +1785,26 @@ module Conformance =
                     || r.Moves |> List.exists (fun m -> m.Id.Trim() = "" || m.Description.Trim() = ""))
                 |> List.map (fun r -> r.Id)
 
-            let check' code okText failText xs =
-                if List.isEmpty xs then
-                    ok family "*" code okText
-                else
-                    fail family "*" code (failText + String.concat ", " xs)
-
-            [ check'
+            [ declaredCheck
+                  family
                   Codes.remedyDuplicate
                   (sprintf "%d remedies, ids distinct" (List.length declared))
                   "duplicated remedy ids: "
                   dupes
-              check'
+              declaredCheck
+                  family
                   Codes.remedyUndescribed
                   "every remedy carries an id and a description"
                   "missing an id or a description: "
                   undescribed
-              check'
+              declaredCheck
+                  family
                   Codes.remedyUnrepairable
                   "every remedy repairs a failure the output catalogue can report"
                   "repairing no pattern, or a pattern on an undeclared quantity or kind: "
                   unrepairable
-              check'
+              declaredCheck
+                  family
                   Codes.remedyMoves
                   "every remedy names its moves, each with a distinct id and a description"
                   "naming no move, a duplicated move or an undescribed one: "
@@ -1879,9 +1866,8 @@ module Conformance =
 
             let dupes =
                 declared
-                |> List.countBy (fun x -> x.Routine.Id, x.Routine.Version)
-                |> List.filter (fun (_, n) -> n > 1)
-                |> List.map (fun ((id, version), _) -> id + "@" + version)
+                |> repeated (fun x -> x.Routine.Id, x.Routine.Version)
+                |> List.map (fun (id, version) -> id + "@" + version)
 
             let undescribed =
                 declared
@@ -1907,28 +1893,26 @@ module Conformance =
                 |> List.filter (fun x -> List.isEmpty x.Outputs || not (List.forall produces x.Outputs))
                 |> List.map label
 
-            let check' code okText failText xs =
-                if List.isEmpty xs then
-                    ok family "*" code okText
-                else
-                    fail family "*" code (failText + String.concat ", " xs)
-
-            [ check'
+            [ declaredCheck
+                  family
                   Codes.routineDuplicate
                   (sprintf "%d routines, identities distinct" (List.length declared))
                   "duplicated routine identities: "
                   dupes
-              check'
+              declaredCheck
+                  family
                   Codes.routineUndescribed
                   "every routine carries an id, a version, a definition hash and a description"
                   "missing an id, a version, a definition hash or a description: "
                   undescribed
-              check'
+              declaredCheck
+                  family
                   Codes.routineUnaddressed
                   "every routine's definition hash is a content address"
                   "a definition hash is not a content address — 'sha256:' and 64 lowercase hex digits are required, or no session registers the routine: "
                   unaddressed
-              check'
+              declaredCheck
+                  family
                   Codes.routineOutputs
                   "every routine produces quantities the output catalogue declares, in the declared unit"
                   "producing nothing, or a quantity the output catalogue does not declare as produced: "

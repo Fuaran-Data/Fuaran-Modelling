@@ -468,8 +468,8 @@ type IRemedyCatalogue =
 
 /// One routine a dialect declares (D53): its identity, the quantities it produces, and a line a
 /// person choosing routines reads. The definition hash is the dialect's statement of what the
-/// bound implementation computes; the record registers the same identity, and a run through the
-/// binding is refused where the two disagree.
+/// bound implementation computes, as a content address; the record registers the same
+/// identity, and a run through the binding is refused where the two disagree.
 type RoutineDeclaration =
     { Routine: RoutineRef
       Description: string
@@ -749,6 +749,11 @@ module Seam =
     /// the predecessor and must answer the new version's definition hash: a derivation that does
     /// not reproduce the version it explains is refused by name (`DerivationDisagrees`). The fold
     /// then checks the predecessor is registered and is the same routine.
+    ///
+    /// What takes the dialect to answer is checked here, and the record's own rules are not: the
+    /// op is built for a definition hash that is not a content address, and `Session.submit`
+    /// refuses it as `MalformedRoutine` (D70). A dialect that passes the conformance pack
+    /// declares no such hash (`DIALECT-ROUTINE-UNADDRESSED`, D72).
     let registerRoutine
         (d: IDialect<'Spec>)
         (r: RoutineRef)

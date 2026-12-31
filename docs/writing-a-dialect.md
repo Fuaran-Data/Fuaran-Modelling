@@ -453,7 +453,9 @@ type IRoutineCatalogue =
 **definition hash**, which you mint over the routine's definition by your own rule and state as a content
 address, `sha256:` and 64 lowercase hex digits — with a description and the output quantities it produces,
 each one your output catalogue declares, in its unit. A record refuses to register any other form
-(`malformedRoutine`), because the execution wire could not carry a citation of it. `Run` is
+(`malformedRoutine`), because the execution wire could not carry a citation of it, and the conformance
+pack fails a declaration in any other form (`DIALECT-ROUTINE-UNADDRESSED`), with or without routine
+fixtures. `Seam.registerRoutine` does not check the form: it builds the op, and the session refuses it. `Run` is
 the binding: it executes the routine over a fitted artifact. The manager never runs a routine itself.
 `Seam.runRoutine` checks the identity against the record and against your declaration before the run
 and stamps every quantity the run reports with the routine after it, refusing by name: a routine the
@@ -494,7 +496,7 @@ hash. An artifact whose estimates sum to zero is refused: no term has a share.
 declares no routine, and its snapshots carry no routine reference, which is what they carried before. A
 record that registers no routine reads exactly as before; once one registers a routine, every snapshot
 quantity recorded must cite one. The conformance harness reads the catalogue's shape (identities
-distinct, each with a hash and a description, each producing declared quantities) and, per `routines`
+distinct, each with a content address and a description, each producing declared quantities) and, per `routines`
 fixture, what a run, a registration or a hard criterion produces, three times. A corpus carrying routine
 fixtures for a dialect that declares none fails `DIALECT-ROUTINE-UNDECLARED`, and the
 `StrayRoutineOutput` mutant fails `DIALECT-ROUTINE-DRIFT`. Add the interface and raise `TargetsSeam` to

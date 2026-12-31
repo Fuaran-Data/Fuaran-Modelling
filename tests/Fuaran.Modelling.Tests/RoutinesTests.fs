@@ -92,6 +92,46 @@ let private shares (r: RoutineRef option) : OutputSnapshot =
             Value = Scalar 0.75
             Routine = r } ] }
 
+/// The reference dialect with another routine catalogue: its outputs, and the routines given.
+let private declaring (declared: RoutineDeclaration list) : IDialect<ReferenceSpec> =
+    let r = ReferenceDialect.dialect
+    let outputs = box r :?> IOutputProjection
+    let catalogue = box r :?> IRoutineCatalogue
+
+    { new IDialect<ReferenceSpec> with
+        member _.Identity = r.Identity
+        member _.Vocabulary = r.Vocabulary
+        member _.Validate spec = r.Validate spec
+        member _.Project spec = r.Project spec
+        member _.Mint body = r.Mint body
+        member _.Import text = r.Import text
+        member _.DefaultGates = r.DefaultGates
+        member _.PackKinds = r.PackKinds
+        member _.ApplyPack pack spec = r.ApplyPack pack spec
+      interface IOutputProjection with
+          member _.Quantities = outputs.Quantities
+          member _.Snapshot artifact = outputs.Snapshot artifact
+      interface IRoutineCatalogue with
+          member _.Routines = declared
+          member _.Run routine artifact = catalogue.Run routine artifact
+
+          member _.ApplyDerivation predecessor payload =
+              catalogue.ApplyDerivation predecessor payload }
+
+/// The reference dialect's first routine, declared under another definition hash.
+let private declaredUnder (hash: string) : RoutineDeclaration =
+    { List.head ReferenceDialect.routines with
+        Routine = { v1 with DefinitionHash = hash } }
+
+/// The conformance pack over a corpus that carries no routine fixture, and no invariant fixture
+/// for a dialect that declares none.
+let private packWithoutRoutineFixtures (d: IDialect<ReferenceSpec>) =
+    Conformance.run
+        d
+        { CorpusFixtures.corpus with
+            Invariants = []
+            Routines = [] }
+
 let private standing (e: Exploration) (r: RoutineRef) = Routines.status r e.Routines
 
 [<Tests>]
@@ -734,6 +774,83 @@ let seamTests =
                   Expect.equal stated v2.DefinitionHash "states the version's hash"
                   Expect.notEqual derived stated "and what the derivation yields"
               | other -> failtestf "expected the derivation refused, got %A" other
+          }
+
+          test "a dialect declaring a routine under a bare digest fails the pack with no routine fixture to catch it" {
+              let bare = v1.DefinitionHash.Substring 7
+
+              let failures =
+                  packWithoutRoutineFixtures (declaring [ declaredUnder bare ])
+                  |> List.filter (fun r -> not r.Passed)
+
+              match failures with
+              | [ f ] ->
+                  Expect.equal f.Code Codes.routineUnaddressed "its own code, and no other"
+                  Expect.stringContains f.Detail (RoutineRef.label v1) "names the routine"
+                  Expect.stringContains f.Detail bare "and the hash it states"
+                  Expect.stringContains f.Detail "'sha256:' and 64 lowercase hex digits" "and the form required"
+              | other -> failtestf "expected one failure, got %A" other
+
+              // The control: the same dialect, stating the address.
+              Expect.isEmpty
+                  (Conformance.failedCodes (packWithoutRoutineFixtures (declaring ReferenceDialect.routines)))
+                  "an address passes"
+          }
+
+          test "the pack fails exactly the definition hashes a session refuses" {
+              let seeded = sessionOrFail (List.take 3 baseOps)
+              let digest = v1.DefinitionHash.Substring 7
+
+              for hash in
+                  [ v1.DefinitionHash
+                    "sha256:" + String.replicate 64 "0"
+                    digest
+                    "sha256:" + digest.Substring 1
+                    "sha256:" + digest + "0"
+                    "sha256:" + digest.ToUpperInvariant()
+                    "sha512:" + digest
+                    " " + v1.DefinitionHash
+                    "sha256:def1"
+                    "" ] do
+                  let d = declaring [ declaredUnder hash ]
+                  let declared = (Seam.routines d |> List.head).Routine
+
+                  let flagged =
+                      packWithoutRoutineFixtures d
+                      |> Conformance.failedCodes
+                      |> List.contains Codes.routineUnaddressed
+
+                  // The seam builds the op whatever the form, and the session is what refuses it.
+                  match Seam.registerRoutine d declared None "decompose" "curator" "t" with
+                  | Error r -> failtestf "the seam refused %A: %s" hash (RoutineRefusal.describe r)
+                  | Ok op ->
+                      match Session.submit hashFn curator op seeded with
+                      | Ok _ -> Expect.isFalse flagged (sprintf "registered, so passed: %A" hash)
+                      | Error(RoutineRefused(MalformedRoutine _)) ->
+                          Expect.isTrue flagged (sprintf "refused, so flagged: %A" hash)
+                      | Error other -> failtestf "%A: %s" hash (Rejection.describe other)
+          }
+
+          test "a dialect that passes the pack registers every routine it declares" {
+              let d = ReferenceDialect.dialect
+              Expect.isEmpty (Conformance.failedCodes (Conformance.run d CorpusFixtures.corpus)) "passes the pack"
+              Expect.isNonEmpty (Seam.routines d) "and declares routines"
+
+              let registered =
+                  (sessionOrFail (List.take 3 baseOps), Seam.routines d)
+                  ||> List.fold (fun s x ->
+                      match Seam.registerRoutine d x.Routine None "decompose" "curator" "t" with
+                      | Error r -> failtestf "%s" (RoutineRefusal.describe r)
+                      | Ok op ->
+                          match Session.submit hashFn curator op s with
+                          | Ok(_, s) -> s
+                          | Error r -> failtestf "%s" (Rejection.describe r))
+
+              for x in Seam.routines d do
+                  Expect.equal
+                      (Routines.status x.Routine registered.Record.Routines)
+                      (Some RoutineRegistered)
+                      (RoutineRef.label x.Routine)
           }
 
           test "a binding reporting a quantity the routine does not declare is caught" {

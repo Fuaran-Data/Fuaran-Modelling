@@ -259,8 +259,9 @@ act:
   `admitted` where the routine is validated, and `unvalidatedRoutineActs` where it is not.
 
 Three acts must agree. The catalogue itself is checked with no fixture: identities distinct by id and
-version, each with a definition hash and a description, and each producing at least one quantity the
-output catalogue declares, in the declared unit. The family is **optional in both directions**, as
+version, each with a definition hash that is a content address (`sha256:` and 64 lowercase hex digits) and
+a description, and each producing at least one quantity the output catalogue declares, in the declared
+unit. The family is **optional in both directions**, as
 `remedies` is: a dialect that declines the obligation is reported with a passing check, and a corpus
 carrying routine fixtures for a dialect that declares no routines fails `DIALECT-ROUTINE-UNDECLARED`.
 
@@ -321,6 +322,7 @@ can look up what broke without reading the harness.
 | `DIALECT-REMEDY-UNDECLARED` | remedy fixtures only exist for a dialect that declares remedies |
 | `DIALECT-REMEDY-DRIFT` / `-NONDETERMINISTIC` | the remedies named for a pattern are what the fixture pins, and stable |
 | `DIALECT-ROUTINE-DUPLICATE` / `-UNDESCRIBED` | declared routines have distinct identities, a definition hash and a description |
+| `DIALECT-ROUTINE-UNADDRESSED` | every declared routine's definition hash is a content address, so a session will register it |
 | `DIALECT-ROUTINE-OUTPUTS` | every routine produces quantities the output catalogue declares, in the declared unit |
 | `DIALECT-ROUTINE-UNDECLARED` | routine fixtures only exist for a dialect that declares routines |
 | `DIALECT-ROUTINE-DRIFT` / `-NONDETERMINISTIC` | a run's stamped bytes, an admission or a refusal code are what the fixture pins, and stable |

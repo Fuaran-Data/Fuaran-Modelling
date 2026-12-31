@@ -2444,3 +2444,34 @@ anybody remembers to.
 ask them. Additive in the types: five classes in `RejectClass` and `Codec.validateCompositeKey`. It rides the
 untagged `0.10.0` draft. The manifest pin moves once, for eight added reject vectors; no existing vector,
 byte or hash moves, and the seam tag stays at `1.6`.
+
+## D72 — The conformance pack asks registration's rule of every declared routine, and the seam leaves it to the session
+
+D70 lets a routine be newly registered only under a content address. The dialect conformance pack was not moved
+with it: it asked only that a declared routine's hash not be blank. A dialect that declared bare digests and
+shipped no routine fixture therefore passed the pack, and every registration it made was then refused the first
+time a host used it. A `run` fixture would have caught it, as an unexplained `unknownRoutine`; a `register`
+fixture would have read `admitted`. The pack now asks (Phase 136), of the catalogue itself, so it needs no fixture.
+
+**The pack asks `Routines.isContentAddress` and states no rule of its own.** The form is already stated twice
+(D70), and the seam package references the manager, so it had no reason to state it again. A test gives the
+pack and `Session.submit` the same hashes and requires one answer.
+
+**It is a new code, `DIALECT-ROUTINE-UNADDRESSED`.** `DIALECT-ROUTINE-UNDESCRIBED` means that something is
+missing, and here nothing is: the hash is present in a form no session accepts. Widening it would have changed
+what an existing code says to whoever greps for it, and sent an author to look for an absent description. A blank
+hash is both, and reports both.
+
+**`Seam.registerRoutine` still builds the op, and says that the session will refuse it.** The seam checks what
+takes the dialect to answer: skew, the binding, and what a derivation yields. The record's own rules it leaves to
+the record, which already refuses a blank reason or an empty output list on an op the seam built. Asking one of
+those rules in both places would suggest the seam asks them all, and would newly refuse a host that folds ops
+without a session, which D70 left alone. The two do not disagree: a dialect that passes the pack declares no hash
+the session refuses, and the seam registers only what the dialect declares, under the hash it declares.
+
+**No fixture needed changing.** The reference dialect mints its definition hashes by a rule that yields content
+addresses, the Compute dialect declares no routine, and every routine a dialect corpus here names is addressed.
+
+**Stability.** Additive in the types: one code. A dialect with a malformed hash now fails a pack it passed, and a
+report over a dialect with routines carries one check more. No behaviour outside the pack moves, and no corpus,
+byte or hash does. It rides the untagged `0.10.0` draft, and the seam tag stays at `1.6`.

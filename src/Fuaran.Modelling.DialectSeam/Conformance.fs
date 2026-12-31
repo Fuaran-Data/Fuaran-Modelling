@@ -128,6 +128,7 @@ module Codes =
     // ---- routines family (optional obligation, seam 1.5, D53) ----
     let routineDuplicate = "DIALECT-ROUTINE-DUPLICATE"
     let routineUndescribed = "DIALECT-ROUTINE-UNDESCRIBED"
+    let routineUnaddressed = "DIALECT-ROUTINE-UNADDRESSED"
     let routineOutputs = "DIALECT-ROUTINE-OUTPUTS"
     let routineUndeclared = "DIALECT-ROUTINE-UNDECLARED"
     let routineDrift = "DIALECT-ROUTINE-DRIFT"
@@ -1863,9 +1864,9 @@ module Conformance =
 
     // ---- routines (the optional eleventh obligation, D53) ----------------------
 
-    /// The routine catalogue's own shape: identities distinct by (id, version) with a definition
-    /// hash, each described, and each producing at least one quantity the output catalogue
-    /// declares, in the declared unit. A dialect declaring no routines passes visibly.
+    /// The routine catalogue's own shape: identities distinct by (id, version), each with a
+    /// content address for its definition hash, each described, and each producing at least
+    /// one quantity the output catalogue declares, in the declared unit. A dialect declaring no routines passes visibly.
     let private routineShape (d: IDialect<'Spec>) : CheckResult list =
         let family = "routines"
         let declared = Seam.routines d
@@ -1891,6 +1892,13 @@ module Conformance =
                     || x.Description.Trim() = "")
                 |> List.map label
 
+            // The manager's own rule for a new registration (D70), so a dialect that passes here
+            // is not refused for its hashes the first time a host registers one (D72).
+            let unaddressed =
+                declared
+                |> List.filter (fun x -> not (Routines.isContentAddress x.Routine.DefinitionHash))
+                |> List.map (fun x -> label x + " states '" + x.Routine.DefinitionHash + "'")
+
             let produces (o: RoutineOutput) =
                 quantities |> List.exists (fun q -> q.Name = o.Quantity && q.Unit = o.Unit)
 
@@ -1915,6 +1923,11 @@ module Conformance =
                   "every routine carries an id, a version, a definition hash and a description"
                   "missing an id, a version, a definition hash or a description: "
                   undescribed
+              check'
+                  Codes.routineUnaddressed
+                  "every routine's definition hash is a content address"
+                  "a definition hash is not a content address — 'sha256:' and 64 lowercase hex digits are required, or no session registers the routine: "
+                  unaddressed
               check'
                   Codes.routineOutputs
                   "every routine produces quantities the output catalogue declares, in the declared unit"

@@ -454,6 +454,15 @@ A query and a score request also hold a carried `contentRef` to the rules it has
 not tagged and no public consumer pins it, so the change rides the draft. `Conformance.pinnedManifestDigest` moves
 again, for eight added vectors; no existing vector, byte or hash moves, and the seam tag stays at 1.6.
 
+The same draft then has the dialect conformance pack hold a declared routine to the rule registration has
+([D72](DECISIONS.md#d72--the-conformance-pack-asks-registrations-rule-of-every-declared-routine-and-the-seam-leaves-it-to-the-session)).
+It is additive, and all of it in `Fuaran.Modelling.DialectSeam`: `Codes` gains `routineUnaddressed`
+(`DIALECT-ROUTINE-UNADDRESSED`), no existing code changes meaning, and no signature moves. A run over a dialect
+that declares routines reports one check more. A dialect that declares a routine under a bare digest, and ships no
+routine fixture, passed `Conformance.certify` before, and fails it now; a host refuses the same routine at
+registration already (D70). `Seam.registerRoutine` behaves as it did. No corpus, byte or hash moves, and the seam
+tag stays at 1.6.
+
 ## 1.0
 
 1.0 is a statement that the surfaces above will only grow within a major version. It is not implied
